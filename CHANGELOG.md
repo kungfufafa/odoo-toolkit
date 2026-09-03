@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2 — Rapikan struktur CLI
+
+- Satu jalur install: `install.sh` dan `self-install` memanggil `install_toolkit_to`
+- Flag global (`--dry-run`, `--yes`, `--force`, `--version`) diterima sebelum dan sesudah subcommand
+- File `VERSION` + perintah `odoo-toolkit version`
+- Perintah baru: `scan`, `recover`, `fix-assets` (wrapper ke `scripts/`)
+- Unit systemd egress dipindah ke `scripts/odoo-egress-block.service`
+- Smoke test mencakup `scripts/*.sh`; CI GitHub Actions (smoke + shellcheck)
+- README memakai `kungfufafa` (bukan placeholder `YOUR_USER`)
+
 ## 1.0.1 — Hardening & stabilitas
 
 ### Keamanan

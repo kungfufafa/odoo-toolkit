@@ -18,20 +18,16 @@ else
   REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 
-INSTALL_DIR="${INSTALL_DIR:-/opt/odoo-toolkit}"
+TOOLKIT_ROOT="$REPO_DIR"
+export TOOLKIT_ROOT
+# shellcheck source=lib/common.sh
+source "${REPO_DIR}/lib/common.sh"
+load_config
+need_root
 
-if [[ "${EUID}" -ne 0 ]]; then
-  echo "Jalankan sebagai root: sudo $0" >&2
-  exit 1
-fi
+install_toolkit_to "${INSTALL_DIR}"
 
-echo "[install] Copy ke ${INSTALL_DIR}..."
-mkdir -p "${INSTALL_DIR}"
-rsync -a --exclude='.git' "${REPO_DIR}/" "${INSTALL_DIR}/"
-chmod +x "${INSTALL_DIR}/bin/odoo-toolkit" "${INSTALL_DIR}/commands/"*.sh "${INSTALL_DIR}/scripts/"*.sh
-ln -sf "${INSTALL_DIR}/bin/odoo-toolkit" /usr/local/bin/odoo-toolkit
-
-if [[ ! -f /etc/odoo/toolkit.conf ]]; then
+if [[ ! -f "${TOOLKIT_CONF}" ]]; then
   "${INSTALL_DIR}/bin/odoo-toolkit" init-config 2>/dev/null || true
 fi
 

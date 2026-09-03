@@ -35,21 +35,7 @@ case "$EGRESS_MODE" in
     [[ -f "$WHITELIST" ]] || { mkdir -p /etc/odoo; cp -a "$EGRESS_EXAMPLE" "$WHITELIST"; }
     ODOO_USER="$ODOO_USER" EGRESS_LAN_CIDR="$LAN_CIDR" \
       "${SCRIPTS_ROOT}/generate-odoo-egress-nft.sh" "$WHITELIST" "$LAN_CIDR"
-    cat >/etc/systemd/system/odoo-egress-block.service <<EOF
-[Unit]
-Description=Block Odoo outbound (whitelist)
-After=network-pre.target
-Before=${ODOO_SERVICE}.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/sbin/nft -f /etc/nftables.d/odoo-egress.nft
-ExecStop=/usr/sbin/nft delete table inet odoo_egress
-
-[Install]
-WantedBy=multi-user.target
-EOF
+    install_egress_block_unit
     nft -f /etc/nftables.d/odoo-egress.nft
     systemctl daemon-reload
     systemctl enable odoo-egress-block.service
