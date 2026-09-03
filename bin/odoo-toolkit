@@ -4,6 +4,7 @@ set -euo pipefail
 
 TOOLKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../lib/common.sh
+# shellcheck disable=SC1091
 source "${TOOLKIT_ROOT}/lib/common.sh"
 
 CMD=""
@@ -48,7 +49,7 @@ fi
 run_command() {
   local script="${TOOLKIT_ROOT}/commands/${1}.sh"
   [[ -f "$script" ]] || die "Perintah tidak dikenal: $1"
-  exec "$script" "${@:2}"
+  exec bash "$script" "${@:2}"
 }
 
 case "$CMD" in
