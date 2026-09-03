@@ -4,6 +4,8 @@
 
 Cocok untuk Odoo **16** (Community/Enterprise `.deb`). Enterprise `.deb` **tidak** disertakan (lisensi Odoo S.A.) — sediakan file `.deb` sendiri.
 
+Versi toolkit: lihat file [`VERSION`](VERSION) atau `odoo-toolkit version`.
+
 ## Fitur
 
 | Perintah | Fungsi |
@@ -14,13 +16,19 @@ Cocok untuk Odoo **16** (Community/Enterprise `.deb`). Enterprise `.deb` **tidak
 | `restore` | Restore bundle di server lain |
 | `harden` | Matikan publisher-warranty, IAP, egress whitelist |
 | `status` | Cek konfigurasi & hardening |
+| `version` | Cetak versi toolkit |
+| `scan` | Pindai koneksi outbound Odoo |
+| `recover` | Pulihkan service Odoo yang mati / 503 |
+| `fix-assets` | Hapus compiled assets (UI blank) |
 
 ## Quick start
 
 ### 1. Install toolkit
 
+Repo ini **private** — clone butuh auth GitHub.
+
 ```bash
-git clone https://github.com/YOUR_USER/odoo-toolkit.git
+git clone git@github.com:kungfufafa/odoo-toolkit.git
 cd odoo-toolkit
 sudo ./install.sh
 ```
@@ -28,7 +36,7 @@ sudo ./install.sh
 Atau one-liner (setelah repo public):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YOUR_USER/odoo-toolkit/main/install.sh | sudo bash -s -- --from-git https://github.com/YOUR_USER/odoo-toolkit.git
+curl -fsSL https://raw.githubusercontent.com/kungfufafa/odoo-toolkit/main/install.sh | sudo bash -s -- --from-git https://github.com/kungfufafa/odoo-toolkit.git
 ```
 
 ### 2a. Server baru — install Odoo + DB baru
@@ -51,7 +59,8 @@ scp /var/backups/odoo-toolkit-*.tar.zst root@TUJUAN:/var/backups/
 
 **Server tujuan:**
 ```bash
-git clone ... && cd odoo-toolkit && sudo ./install.sh
+git clone git@github.com:kungfufafa/odoo-toolkit.git
+cd odoo-toolkit && sudo ./install.sh
 sudo ODOO_DEB=/path/to/odoo_16.xxx.deb odoo-toolkit setup
 sudo NEW_BASE_URL=https://odoo.example.com odoo-toolkit restore /var/backups/odoo-toolkit-*.tar.zst
 ```
@@ -83,6 +92,8 @@ Variabel penting:
 | `EGRESS_MODE` | `whitelist` / `strict` / `off` |
 | `INSTALL_DIR` | Default `/opt/odoo-toolkit` |
 
+Flag global (`--dry-run`, `--yes`/`-y`, `--force`, `--version`) boleh di depan atau belakang subcommand.
+
 ## Hardening
 
 Secara default, `restore` menerapkan hardening:
@@ -97,6 +108,8 @@ sudo odoo-toolkit harden
 sudo odoo-toolkit status
 ```
 
+Unit systemd egress diambil dari `scripts/odoo-egress-block.service` (bukan ditulis inline).
+
 ## Struktur repo
 
 ```
@@ -105,7 +118,9 @@ odoo-toolkit/
 ├── commands/              # subcommands
 ├── config/                # contoh config
 ├── lib/common.sh          # helpers
-├── scripts/               # hardening scripts
+├── scripts/               # helper ops + unit systemd
+├── tests/smoke.sh
+├── VERSION
 └── install.sh
 ```
 
@@ -114,7 +129,7 @@ odoo-toolkit/
 - Ubuntu 22.04 / 24.04 (Debian-compatible)
 - Root access
 - PostgreSQL (diinstall otomatis via `setup`)
-- `zstd` (diinstall otomatis)
+- `python3`, `rsync`, `zstd`, `nftables`, `openssl` (`setup` memasang sebagian)
 - Odoo `.deb` versi **sama** antara sumber & tujuan migrasi
 
 ## Lisensi

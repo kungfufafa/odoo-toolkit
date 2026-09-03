@@ -19,15 +19,26 @@ check() {
 }
 
 echo "=== Syntax check ==="
-for f in "${ROOT}"/bin/odoo-toolkit "${ROOT}"/commands/*.sh "${ROOT}"/lib/common.sh "${ROOT}"/install.sh; do
-  check "bash -n $(basename "$f")" bash -n "$f"
+for f in \
+  "${ROOT}"/bin/odoo-toolkit \
+  "${ROOT}"/install.sh \
+  "${ROOT}"/lib/common.sh \
+  "${ROOT}"/commands/*.sh \
+  "${ROOT}"/scripts/*.sh
+do
+  [[ -f "$f" ]] || continue
+  check "bash -n ${f#${ROOT}/}" bash -n "$f"
 done
 
-echo "=== CLI help ==="
+echo "=== CLI help / version ==="
 check "odoo-toolkit help" "${ROOT}/bin/odoo-toolkit" help
+check "odoo-toolkit version" "${ROOT}/bin/odoo-toolkit" version
+check "odoo-toolkit --version" "${ROOT}/bin/odoo-toolkit" --version
+check "flags after subcommand" "${ROOT}/bin/odoo-toolkit" help --dry-run
+check "VERSION file" test -s "${ROOT}/VERSION"
 
 echo "=== common.sh load ==="
-check "source common.sh" bash -c "source '${ROOT}/lib/common.sh'"
+check "source common.sh" bash -c "source '${ROOT}/lib/common.sh' && toolkit_version"
 
 echo "=== Config example valid ==="
 check "source toolkit.conf.example" bash -c "source '${ROOT}/config/toolkit.conf.example'"
