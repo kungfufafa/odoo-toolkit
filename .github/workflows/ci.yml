@@ -21,7 +21,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck
       - name: ShellCheck CLI
         run: |
-          shellcheck -x --severity=error bin/odoo-toolkit install.sh lib/common.sh tests/smoke.sh
+          shellcheck -x --severity=error bin/odoo-toolkit install.sh lib/*.sh tests/smoke.sh tests/tui.sh
           shellcheck -x --severity=error commands/*.sh
       - name: ShellCheck scripts (warn only)
         run: shellcheck -x --severity=error scripts/*.sh || true

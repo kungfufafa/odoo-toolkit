@@ -6,8 +6,11 @@ source "${TOOLKIT_ROOT}/lib/common.sh"
 cat <<'HELP'
 Odoo Toolkit — install, migrate, restore, harden (plug & play)
 
+Tanpa argumen di terminal interaktif, membuka menu TUI (panah / angka / Enter).
+  sudo odoo-toolkit
+  sudo odoo-toolkit tui          # paksa buka menu interaktif
+
 Instalasi toolkit:
-  curl -fsSL .../install.sh | sudo bash
   git clone ... && cd odoo-toolkit && sudo ./install.sh
 
 Server baru (Odoo belum ada):
@@ -24,6 +27,8 @@ Restore / pindah server:
   sudo NEW_BASE_URL=https://odoo.domain.com odoo-toolkit restore /var/backups/odoo-toolkit-*.tar.zst
 
 Perintah:
+  (tanpa argumen)  Menu interaktif TUI
+  tui|menu         Paksa buka menu interaktif
   install          Pasang toolkit ke /opt/odoo-toolkit + symlink CLI
   setup            PostgreSQL + Odoo deb + toolkit + config (server baru)
   install-odoo     Pasang Odoo deb saja
@@ -33,6 +38,10 @@ Perintah:
   import|restore   Restore bundle
   harden           Offline hardening (publisher, IAP, egress, UI)
   status           Cek konfigurasi & hardening
+  scan             Pindai koneksi outbound Odoo
+  recover          Pulihkan service Odoo yang mati / 503
+  fix-assets       Hapus compiled assets (UI blank)
+  version          Cetak versi toolkit
 
 Flag global:
   --dry-run        Tampilkan aksi tanpa eksekusi
@@ -40,4 +49,5 @@ Flag global:
   --force          Paksa operasi destruktif
 
 Variabel env: DB, ODOO_DEB, NEW_BASE_URL, EGRESS_MODE, INSTALL_DIR, ...
+  OTK_NO_TUI=1     Jangan buka TUI (tetap tampilkan help)
 HELP

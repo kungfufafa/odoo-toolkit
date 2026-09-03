@@ -32,4 +32,4 @@ if [[ ! -f "${TOOLKIT_CONF}" ]]; then
 fi
 
 echo
-echo "Selesai. Perintah: odoo-toolkit help"
+echo "Selesai. Jalankan: sudo odoo-toolkit"

@@ -39,7 +39,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 load_config
-CMD="${CMD:-help}"
+if [[ -z "$CMD" ]]; then
+  if ui_should_launch_tui; then
+    CMD="tui"
+  else
+    CMD="help"
+  fi
+fi
 if ((${#POS[@]})); then
   set -- "${POS[@]}"
 else
@@ -62,6 +68,7 @@ case "$CMD" in
   import|restore)       run_command import "$@" ;;
   harden)               run_command harden "$@" ;;
   status)               run_command status "$@" ;;
+  tui|menu)             run_command tui "$@" ;;
   version)              run_command version "$@" ;;
   scan|scan-outbound)   run_command scan "$@" ;;
   recover)              run_command recover "$@" ;;

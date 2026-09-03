@@ -6,10 +6,23 @@ Cocok untuk Odoo **16** (Community/Enterprise `.deb`). Enterprise `.deb` **tidak
 
 Versi toolkit: lihat file [`VERSION`](VERSION) atau `odoo-toolkit version`.
 
+## Menu interaktif (TUI)
+
+Di terminal, jalankan tanpa argumen — tidak perlu hafal flag:
+
+```bash
+sudo odoo-toolkit
+```
+
+Navigasi seperti [Mole](https://github.com/tw93/Mole): panah atau `j`/`k`, Enter, angka `1–9`, `Q` keluar. Setiap aksi punya wizard (path `.deb`, nama DB, bundle restore, URL baru, dsb).
+
+Perintah CLI lama tetap ada untuk skrip. `OTK_NO_TUI=1 odoo-toolkit` menampilkan help.
+
 ## Fitur
 
 | Perintah | Fungsi |
 |----------|--------|
+| *(tanpa argumen)* / `tui` | Menu interaktif |
 | `setup` | Server baru: PostgreSQL + Odoo deb + toolkit |
 | `init-db` | Database Odoo baru |
 | `export` | Backup bundle (DB + filestore + addons + config) |
@@ -40,6 +53,14 @@ curl -fsSL https://raw.githubusercontent.com/kungfufafa/odoo-toolkit/main/instal
 ```
 
 ### 2a. Server baru — install Odoo + DB baru
+
+Paling mudah lewat menu:
+
+```bash
+sudo odoo-toolkit          # pilih Setup, lalu Database baru
+```
+
+Atau CLI:
 
 ```bash
 sudo odoo-toolkit init-config
@@ -117,7 +138,7 @@ odoo-toolkit/
 ├── bin/odoo-toolkit       # CLI entry
 ├── commands/              # subcommands
 ├── config/                # contoh config
-├── lib/common.sh          # helpers
+├── lib/                   # helpers + TUI
 ├── scripts/               # helper ops + unit systemd
 ├── tests/smoke.sh
 ├── VERSION
