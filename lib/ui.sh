@@ -53,6 +53,23 @@ ui_show_cursor() {
   fi
 }
 
+# Alternate buffer for the menu only — wizard/command output stays on the
+# real screen so passwords and logs remain in scrollback after quit.
+ui_alt_screen_on() {
+  if [[ -t 1 ]]; then
+    printf '\033[?1049h'
+    ui_hide_cursor
+  fi
+}
+ui_alt_screen_off() {
+  if [[ -t 1 ]]; then
+    ui_show_cursor
+    printf '\033[?1049l'
+  fi
+}
+ui_redraw_start() { printf '\033[H'; }
+ui_redraw_end() { printf '\033[J'; }
+
 ui_should_launch_tui() {
   [[ "${OTK_NO_TUI:-0}" == "1" ]] && return 1
   [[ "${OTK_FORCE_TUI:-0}" == "1" ]] && return 0

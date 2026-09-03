@@ -218,6 +218,7 @@ tui_action_help() {
 }
 
 tui_dispatch() {
+  ui_alt_screen_off
   ui_show_cursor
   case "$1" in
     1) tui_action_status ;;
@@ -230,11 +231,11 @@ tui_dispatch() {
     8) tui_action_care ;;
     9) tui_action_help ;;
   esac
-  ui_hide_cursor
+  ui_alt_screen_on
 }
 
 tui_cleanup() {
-  ui_show_cursor
+  ui_alt_screen_off
 }
 
 tui_main() {
@@ -243,17 +244,19 @@ tui_main() {
     die "Butuh terminal interaktif. Jalankan di TTY, atau: odoo-toolkit help"
   fi
   trap tui_cleanup EXIT INT TERM
-  ui_hide_cursor
+  ui_alt_screen_on
   while true; do
-    ui_clear
+    ui_redraw_start
     tui_render_menu "$current"
+    ui_redraw_end
     key="$(ui_read_key)"
     case "$key" in
       UP) current="$(ui_wrap_index "$current" "$TUI_MENU_COUNT" -1)" ;;
       DOWN) current="$(ui_wrap_index "$current" "$TUI_MENU_COUNT" 1)" ;;
       ENTER) tui_dispatch "$current" ;;
       QUIT)
-        ui_show_cursor
+        ui_alt_screen_off
+        trap - EXIT INT TERM
         printf '\n'
         exit 0
         ;;
