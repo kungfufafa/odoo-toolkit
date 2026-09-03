@@ -1,0 +1,31 @@
+#!/usr/sbin/nft -f
+# Block new outbound Internet connections from uid odoo.
+# Inbound sessions stay working via conntrack ESTABLISHED/RELATED.
+# Localhost, RFC1918, Docker bridges, and LAN 30.30.30.0/24 remain allowed.
+
+destroy table inet odoo_egress
+
+table inet odoo_egress {
+	chain output {
+		type filter hook output priority filter; policy accept;
+
+		meta skuid != odoo accept
+		ct state established,related accept
+
+		ip daddr {
+			127.0.0.0/8,
+			10.0.0.0/8,
+			172.16.0.0/12,
+			192.168.0.0/16,
+			30.30.30.0/24
+		} accept
+
+		ip6 daddr {
+			::1,
+			fe80::/10,
+			fc00::/7
+		} accept
+
+		meta skuid odoo reject with icmpx admin-prohibited
+	}
+}

@@ -1,0 +1,35 @@
+# Odoo Toolkit — konfigurasi server
+# Salin: sudo cp config/toolkit.conf.example /etc/odoo/toolkit.conf
+# Atau:  sudo odoo-toolkit init-config
+
+# Database (kosong = auto dari dbfilter / DB terbesar)
+DB=
+
+# Path
+INSTALL_DIR=/opt/odoo-toolkit
+ODOO_CONF=/etc/odoo/odoo.conf
+DATA_DIR=
+ODOO_SERVICE=odoo
+ODOO_USER=odoo
+
+# Export / backup
+OUTPUT_DIR=/var/backups/odoo-toolkit
+STOP_ODOO=1
+
+# Import / restore
+NEW_BASE_URL=
+APPLY_HARDENING=1
+
+# Database baru (init-db)
+INIT_MODULES=base
+ADMIN_PASSWORD=admin
+WITHOUT_DEMO=1
+
+# Install Odoo (setup / install-odoo)
+# Path ke file .deb Odoo (Community/Enterprise — sediakan sendiri)
+ODOO_DEB=
+
+# Hardening egress
+EGRESS_MODE=whitelist
+EGRESS_LAN_CIDR=
+WHITELIST_FILE=/etc/odoo/egress-whitelist.conf

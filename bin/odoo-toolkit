@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Odoo Toolkit — install, migrate, restore, harden.
+set -euo pipefail
+
+TOOLKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+source "${TOOLKIT_ROOT}/lib/common.sh"
+load_config
+
+CMD="${1:-}"
+shift || true
+
+run_command() {
+  local script="${TOOLKIT_ROOT}/commands/${1}.sh"
+  [[ -f "$script" ]] || die "Perintah tidak dikenal: $1"
+  exec "$script" "${@:2}"
+}
+
+case "$CMD" in
+  install|self-install) run_command self-install "$@" ;;
+  setup)                run_command setup "$@" ;;
+  install-odoo)         run_command install-odoo "$@" ;;
+  init-config)            run_command init-config "$@" ;;
+  init-db|new-db)       run_command init-db "$@" ;;
+  export|backup)        run_command export "$@" ;;
+  import|restore)       run_command import "$@" ;;
+  harden)               run_command harden "$@" ;;
+  status)               run_command status "$@" ;;
+  help|--help|-h|"")    run_command help "$@" ;;
+  *)
+    die "Perintah tidak dikenal: ${CMD}. Jalankan: odoo-toolkit help"
+    ;;
+esac

@@ -1,0 +1,16 @@
+# Secrets & runtime
+*.local.conf
+/etc/odoo/
+*.deb
+*.dump
+*.tar.zst
+*.tar.gz
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Backups
+/var/

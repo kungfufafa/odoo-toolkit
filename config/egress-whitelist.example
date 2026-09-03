@@ -1,0 +1,6 @@
+# Domain/IP yang boleh diakses proses Odoo (selain localhost & LAN).
+# Satu entry per baris. Wildcard: *.example.com
+
+# Contoh integrasi bisnis:
+# api.example.com
+# *.isellershop.com
