@@ -8,6 +8,7 @@ load_config
 OUTPUT_DIR="${1:-$OUTPUT_DIR}"
 DB="${DB:-$(detect_primary_db || true)}"
 [[ -n "$DB" ]] || die "Database tidak terdeteksi. Set DB=... atau odoo-toolkit init-config"
+validate_db_name "$DB"
 need_root
 
 TS="$(date '+%Y%m%d-%H%M%S')"
@@ -18,7 +19,15 @@ mkdir -p "$STAGING"
 FILESTORE="$(detect_filestore "$DB" || true)"
 mapfile -t ADDON_PATHS < <(detect_custom_addons || true)
 
+# Estimasi ukuran & cek disk
+EST_DB="$(db_size "$DB")"
+EST_FS=0
+[[ -n "$FILESTORE" ]] && EST_FS="$(dir_size_bytes "$FILESTORE")"
+EST_TOTAL=$(( (EST_DB + EST_FS) / 2 + 100*1024*1024 ))  # kompresi ~50% + buffer
+require_space "$OUTPUT_DIR" "$EST_TOTAL"
+
 log "Export: ${DB} | filestore: ${FILESTORE:-tidak ada} | addons: ${#ADDON_PATHS[@]}"
+log "Estimasi ukuran bundle: ~$((EST_TOTAL/1024/1024))MB"
 
 if [[ "$STOP_ODOO" == "1" ]]; then
   odoo_service stop || true
@@ -119,6 +128,14 @@ else
   FINAL="${OUTPUT_DIR}/odoo-toolkit-${DB}-${TS}.tar.gz"
   tar -C "$(dirname "$BUNDLE_DIR")" -czf "$FINAL" "$(basename "$BUNDLE_DIR")"
 fi
+
+# Verifikasi bundle
+if command -v zstd >/dev/null 2>&1; then
+  zstd -t "$FINAL" >/dev/null 2>&1 || die "Bundle korup: ${FINAL}"
+else
+  gzip -t "$FINAL" 2>/dev/null || die "Bundle korup: ${FINAL}"
+fi
+
 rm -rf "$BUNDLE_DIR"
 
 [[ "$RESTART_AFTER" == "1" ]] && odoo_service start || true

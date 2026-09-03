@@ -35,9 +35,10 @@ if [[ ! -f "$ODOO_CONF" ]]; then
   elif [[ -f /usr/share/odoo/odoo.conf ]]; then
     cp -a /usr/share/odoo/odoo.conf "$ODOO_CONF"
   else
+    ADMIN_PASSWD="$(openssl rand -hex 16 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     cat > "$ODOO_CONF" <<EOF
 [options]
-admin_passwd = $(openssl rand -hex 8)
+admin_passwd = ${ADMIN_PASSWD}
 db_host = False
 db_port = False
 db_user = ${ODOO_USER}

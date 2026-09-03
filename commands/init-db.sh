@@ -9,7 +9,7 @@ need_root
 
 DB=""
 MODULES="${INIT_MODULES:-base}"
-ADMIN_PASS="${ADMIN_PASSWORD:-admin}"
+ADMIN_PASS="${ADMIN_PASSWORD:-}"
 NO_DEMO="${WITHOUT_DEMO:-1}"
 
 while [[ $# -gt 0 ]]; do
@@ -22,11 +22,23 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -n "$DB" ]] || die "Usage: odoo-toolkit init-db --db NAMA [--modules base,sale] [--password admin]"
+[[ -n "$DB" ]] || die "Usage: odoo-toolkit init-db --db NAMA [--modules base,sale] [--password PASS]"
+validate_db_name "$DB"
+
+if [[ -z "$ADMIN_PASS" ]]; then
+  ADMIN_PASS="$(openssl rand -base64 12 2>/dev/null | tr -dc 'a-zA-Z0-9' | head -c 16)"
+  GENERATED_PASS=1
+else
+  GENERATED_PASS=0
+fi
 
 command -v odoo >/dev/null || die "Odoo belum terpasang. Jalankan: odoo-toolkit setup ODOO_DEB=..."
 ensure_odoo_user
 [[ -f "$ODOO_CONF" ]] || die "Config tidak ada: ${ODOO_CONF}"
+
+if db_exists "$DB"; then
+  confirm "Database '${DB}' sudah ada dan akan DITIMPA. Lanjutkan?"
+fi
 
 log "Buat database: ${DB}"
 odoo_service stop 2>/dev/null || true
@@ -44,17 +56,22 @@ DEMO_FLAG="--without-demo=all"
 log "Init modul: ${MODULES} (bisa beberapa menit)..."
 sudo -u "${ODOO_USER}" odoo -c "$ODOO_CONF" -d "$DB" -i "$MODULES" $DEMO_FLAG --stop-after-init
 
-if command -v odoo >/dev/null; then
-  sudo -u "${ODOO_USER}" odoo shell -c "$ODOO_CONF" -d "$DB" --no-http <<PY 2>/dev/null || true
+# Set password admin via ORM (bukan SQL mentah)
+sudo -u "${ODOO_USER}" odoo shell -c "$ODOO_CONF" -d "$DB" --no-http <<PY 2>/dev/null || true
 admin = env['res.users'].search([('login', '=', 'admin')], limit=1)
 if admin:
     admin.password = '${ADMIN_PASS}'
     env.cr.commit()
+    print('Password admin di-set')
 PY
-fi
 
 odoo_service start
 IP="$(hostname -I | awk '{print $1}')"
 log "Database ${DB} siap"
 echo "  Login: http://${IP}:8069/web/login?db=${DB}"
-echo "  User : admin / ${ADMIN_PASS}"
+if [[ "$GENERATED_PASS" == "1" ]]; then
+  echo "  User : admin / ${ADMIN_PASS}"
+  echo "  (simpan password ini — tidak ditampilkan lagi)"
+else
+  echo "  User : admin / (password yang Anda set)"
+fi

@@ -34,5 +34,10 @@ Perintah:
   harden           Offline hardening (publisher, IAP, egress, UI)
   status           Cek konfigurasi & hardening
 
+Flag global:
+  --dry-run        Tampilkan aksi tanpa eksekusi
+  --yes, -y        Lewati konfirmasi (hati-hati)
+  --force          Paksa operasi destruktif
+
 Variabel env: DB, ODOO_DEB, NEW_BASE_URL, EGRESS_MODE, INSTALL_DIR, ...
 HELP

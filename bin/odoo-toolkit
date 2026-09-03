@@ -5,9 +5,21 @@ set -euo pipefail
 TOOLKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../lib/common.sh
 source "${TOOLKIT_ROOT}/lib/common.sh"
+
+# Global flags
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1; export DRY_RUN; shift ;;
+    --yes|-y)  ASSUME_YES=1; export ASSUME_YES; shift ;;
+    --force)   FORCE=1; export FORCE; shift ;;
+    --help|-h) CMD="help"; shift; break ;;
+    *) break ;;
+  esac
+done
+
 load_config
 
-CMD="${1:-}"
+CMD="${CMD:-${1:-}}"
 shift || true
 
 run_command() {
@@ -20,7 +32,7 @@ case "$CMD" in
   install|self-install) run_command self-install "$@" ;;
   setup)                run_command setup "$@" ;;
   install-odoo)         run_command install-odoo "$@" ;;
-  init-config)            run_command init-config "$@" ;;
+  init-config)          run_command init-config "$@" ;;
   init-db|new-db)       run_command init-db "$@" ;;
   export|backup)        run_command export "$@" ;;
   import|restore)       run_command import "$@" ;;

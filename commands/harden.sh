@@ -7,6 +7,7 @@ load_config
 
 DB="${1:-${DB:-$(detect_primary_db 2>/dev/null || true)}}"
 [[ -n "$DB" ]] || die "Set DB=... atau: odoo-toolkit harden nama_db"
+validate_db_name "$DB"
 LAN_CIDR="$(resolve_lan_cidr)"
 WHITELIST="${WHITELIST_FILE}"
 EGRESS_EXAMPLE="${TOOLKIT_ROOT}/config/egress-whitelist.example"

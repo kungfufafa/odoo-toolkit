@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared helpers — Odoo Toolkit (https://github.com/...)
+# Shared helpers — Odoo Toolkit
 [[ -n "${_ODOO_TOOLKIT_COMMON_LOADED:-}" ]] && return 0
 _ODOO_TOOLKIT_COMMON_LOADED=1
 
@@ -19,12 +19,31 @@ EGRESS_MODE="${EGRESS_MODE:-whitelist}"
 WHITELIST_FILE="${WHITELIST_FILE:-/etc/odoo/egress-whitelist.conf}"
 BUNDLE_FORMAT="odoo-toolkit-v1"
 TOOLKIT_CONF="${TOOLKIT_CONF:-/etc/odoo/toolkit.conf}"
+DRY_RUN="${DRY_RUN:-0}"
+FORCE="${FORCE:-0}"
+ASSUME_YES="${ASSUME_YES:-0}"
 
 log() { printf '[odoo-toolkit] %s\n' "$*"; }
 die() { log "ERROR: $*"; exit 1; }
 
 need_root() {
   [[ "${EUID}" -eq 0 ]] || die "Jalankan sebagai root (sudo)"
+}
+
+confirm() {
+  local msg="$1"
+  [[ "$ASSUME_YES" == "1" || "$FORCE" == "1" ]] && return 0
+  [[ -t 0 ]] || die "Butuh konfirmasi. Gunakan --yes atau ASSUME_YES=1"
+  read -r -p "${msg} [y/N] " reply
+  [[ "$reply" =~ ^[Yy]$ ]] || die "Dibatalkan"
+}
+
+run() {
+  if [[ "$DRY_RUN" == "1" ]]; then
+    log "DRY-RUN: $*"
+    return 0
+  fi
+  "$@"
 }
 
 load_config() {
@@ -36,7 +55,6 @@ load_config() {
     /etc/odoo/migrate.conf
   do
     [[ -f "$f" ]] || continue
-    # example file: only defaults, skip empty assignments noise — still useful for docs
     [[ "$f" == *".example" ]] && continue
     # shellcheck disable=SC1090
     source "$f"
@@ -241,4 +259,65 @@ install_toolkit_to() {
   chmod +x "${dest}/bin/odoo-toolkit" "${dest}/commands/"*.sh "${dest}/scripts/"*.sh 2>/dev/null || true
   ln -sf "${dest}/bin/odoo-toolkit" /usr/local/bin/odoo-toolkit 2>/dev/null || true
   log "Toolkit terpasang di ${dest} (CLI: odoo-toolkit)"
+}
+
+db_exists() {
+  local db="$1"
+  psql_as_postgres -Atqc "SELECT 1 FROM pg_database WHERE datname='${db}'" 2>/dev/null | grep -q 1
+}
+
+db_size() {
+  local db="$1"
+  psql_as_postgres -Atqc "SELECT pg_database_size('${db}')" 2>/dev/null || echo 0
+}
+
+dir_size_bytes() {
+  du -sb "$1" 2>/dev/null | awk '{print $1}' || echo 0
+}
+
+require_space() {
+  local path="$1" needed="$2"
+  local avail
+  avail="$(df -P "$path" 2>/dev/null | awk 'NR==2 {print $4}')" || return 0
+  [[ -n "$avail" && "$avail" =~ ^[0-9]+$ ]] || return 0
+  if (( avail * 1024 < needed )); then
+    die "Ruang disk tidak cukup di ${path}: butuh ~$((needed/1024/1024))MB, tersedia $((avail/1024))MB"
+  fi
+}
+
+odoo_major_version() {
+  local v
+  v="$(odoo_pkg_version)"
+  [[ "$v" =~ ^([0-9]+) ]] && echo "${BASH_REMATCH[1]}" || echo ""
+}
+
+check_odoo_version_compat() {
+  local expected="$1"
+  local actual
+  actual="$(odoo_pkg_version)"
+  [[ "$actual" == "unknown" ]] && return 0
+  local exp_major act_major
+  exp_major="${expected%%.*}"
+  act_major="${actual%%.*}"
+  if [[ "$exp_major" != "$act_major" ]]; then
+    die "Versi Odoo tidak cocok: bundle=${expected}, terpasang=${actual}. Install versi major yang sama."
+  fi
+  if [[ "$expected" != "$actual" ]]; then
+    log "WARNING: versi minor beda (bundle=${expected}, terpasang=${actual}) — lanjutkan dengan hati-hati"
+  fi
+}
+
+validate_db_name() {
+  local db="$1"
+  [[ "$db" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]] || die "Nama database tidak valid: ${db}"
+}
+
+http_wait() {
+  local url="$1" max="${2:-60}" i code
+  for ((i=1; i<=max; i++)); do
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null || echo 000)"
+    [[ "$code" =~ ^(200|302|303)$ ]] && return 0
+    sleep 2
+  done
+  return 1
 }

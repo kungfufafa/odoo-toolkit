@@ -45,6 +45,7 @@ DATA_DIR="${DATA_DIR:-$(conf_data_dir)}"
 LAN_CIDR="$(resolve_lan_cidr)"
 
 log "DB=${DB} | Odoo=${MANIFEST_PKG} | format=${BUNDLE_FORMAT}"
+validate_db_name "$DB"
 
 # Pasang toolkit dari bundle (bootstrap tanpa git clone)
 if [[ -d "${STAGING}/toolkit" ]]; then
@@ -54,7 +55,6 @@ if [[ -d "${STAGING}/toolkit" ]]; then
   source "${TOOLKIT_ROOT}/lib/common.sh"
   load_config
 elif [[ -d "${STAGING}/toolkit/migrate" ]]; then
-  # backward compat bundle lama (odoo-migrate-v2)
   mkdir -p "${INSTALL_DIR}"
   rsync -a "${STAGING}/toolkit/migrate/" "${INSTALL_DIR}/migrate/" 2>/dev/null || true
   rsync -a "${STAGING}/toolkit/scripts/" "${INSTALL_DIR}/scripts/" 2>/dev/null || true
@@ -64,11 +64,17 @@ fi
 
 command -v psql >/dev/null || die "PostgreSQL belum terpasang. Jalankan: odoo-toolkit setup"
 command -v odoo >/dev/null || die "Odoo belum terpasang (versi sumber: ${MANIFEST_PKG}). Jalankan: odoo-toolkit install-odoo"
+check_odoo_version_compat "$MANIFEST_PKG"
 ensure_odoo_user
 odoo_service stop 2>/dev/null || true
 
 DUMP="${STAGING}/database.dump"
 [[ -f "$DUMP" ]] || die "database.dump tidak ada"
+
+if db_exists "$DB"; then
+  confirm "Database '${DB}' sudah ada dan akan DITIMPA. Lanjutkan?"
+fi
+
 log "Restore database ${DB}..."
 su -s /bin/bash postgres -c "dropdb --if-exists '${DB}'" 2>/dev/null || true
 su -s /bin/bash postgres -c "createdb -O '${ODOO_USER}' -T template0 -E UTF8 '${DB}'"
@@ -172,7 +178,11 @@ fi
 
 systemctl enable "${ODOO_SERVICE}" 2>/dev/null || true
 odoo_service restart
-sleep 5
+if http_wait "http://127.0.0.1:8069/web/login?db=${DB}" 60; then
+  log "Odoo HTTP OK"
+else
+  log "WARNING: Odoo belum merespons HTTP dalam 2 menit — cek: journalctl -u ${ODOO_SERVICE}"
+fi
 
 IP="$(hostname -I | awk '{print $1}')"
 log "RESTORE SELESAI"

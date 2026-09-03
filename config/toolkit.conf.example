@@ -22,7 +22,8 @@ APPLY_HARDENING=1
 
 # Database baru (init-db)
 INIT_MODULES=base
-ADMIN_PASSWORD=admin
+# Kosongkan untuk generate password acak
+ADMIN_PASSWORD=
 WITHOUT_DEMO=1
 
 # Install Odoo (setup / install-odoo)
@@ -33,3 +34,6 @@ ODOO_DEB=
 EGRESS_MODE=whitelist
 EGRESS_LAN_CIDR=
 WHITELIST_FILE=/etc/odoo/egress-whitelist.conf
+
+# Mode non-interaktif (lewati konfirmasi)
+# ASSUME_YES=0
