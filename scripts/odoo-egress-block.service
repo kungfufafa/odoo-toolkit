@@ -1,0 +1,13 @@
+[Unit]
+Description=Block Odoo outbound (whitelist)
+After=network-pre.target
+Before=@ODOO_SERVICE@.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/odoo-egress.nft
+ExecStop=/usr/sbin/nft delete table inet odoo_egress
+
+[Install]
+WantedBy=multi-user.target
