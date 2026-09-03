@@ -6,21 +6,44 @@ TOOLKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../lib/common.sh
 source "${TOOLKIT_ROOT}/lib/common.sh"
 
-# Global flags
+CMD=""
+POS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; export DRY_RUN; shift ;;
     --yes|-y)  ASSUME_YES=1; export ASSUME_YES; shift ;;
     --force)   FORCE=1; export FORCE; shift ;;
-    --help|-h) CMD="help"; shift; break ;;
-    *) break ;;
+    --version|-V) CMD="version"; shift ;;
+    --help|-h)
+      if [[ -z "$CMD" && ${#POS[@]} -eq 0 ]]; then
+        CMD="help"
+      else
+        POS+=("$1")
+      fi
+      shift
+      ;;
+    -*)
+      POS+=("$1")
+      shift
+      ;;
+    *)
+      if [[ -z "$CMD" ]]; then
+        CMD="$1"
+      else
+        POS+=("$1")
+      fi
+      shift
+      ;;
   esac
 done
 
 load_config
-
-CMD="${CMD:-${1:-}}"
-shift || true
+CMD="${CMD:-help}"
+if ((${#POS[@]})); then
+  set -- "${POS[@]}"
+else
+  set --
+fi
 
 run_command() {
   local script="${TOOLKIT_ROOT}/commands/${1}.sh"
@@ -38,6 +61,10 @@ case "$CMD" in
   import|restore)       run_command import "$@" ;;
   harden)               run_command harden "$@" ;;
   status)               run_command status "$@" ;;
+  version)              run_command version "$@" ;;
+  scan|scan-outbound)   run_command scan "$@" ;;
+  recover)              run_command recover "$@" ;;
+  fix-assets)           run_command fix-assets "$@" ;;
   help|--help|-h|"")    run_command help "$@" ;;
   *)
     die "Perintah tidak dikenal: ${CMD}. Jalankan: odoo-toolkit help"
