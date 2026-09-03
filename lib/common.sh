@@ -17,11 +17,21 @@ STOP_ODOO="${STOP_ODOO:-1}"
 APPLY_HARDENING="${APPLY_HARDENING:-1}"
 EGRESS_MODE="${EGRESS_MODE:-whitelist}"
 WHITELIST_FILE="${WHITELIST_FILE:-/etc/odoo/egress-whitelist.conf}"
+# shellcheck disable=SC2034
 BUNDLE_FORMAT="odoo-toolkit-v1"
 TOOLKIT_CONF="${TOOLKIT_CONF:-/etc/odoo/toolkit.conf}"
 DRY_RUN="${DRY_RUN:-0}"
 FORCE="${FORCE:-0}"
 ASSUME_YES="${ASSUME_YES:-0}"
+
+toolkit_version() {
+  local f="${TOOLKIT_ROOT}/VERSION"
+  if [[ -f "$f" ]]; then
+    tr -d '[:space:]' < "$f"
+  else
+    echo "0.0.0-dev"
+  fi
+}
 
 log() { printf '[odoo-toolkit] %s\n' "$*"; }
 die() { log "ERROR: $*"; exit 1; }
@@ -259,6 +269,17 @@ install_toolkit_to() {
   chmod +x "${dest}/bin/odoo-toolkit" "${dest}/commands/"*.sh "${dest}/scripts/"*.sh 2>/dev/null || true
   ln -sf "${dest}/bin/odoo-toolkit" /usr/local/bin/odoo-toolkit 2>/dev/null || true
   log "Toolkit terpasang di ${dest} (CLI: odoo-toolkit)"
+}
+
+install_egress_block_unit() {
+  local src="${TOOLKIT_ROOT}/scripts/odoo-egress-block.service"
+  local dest="/etc/systemd/system/odoo-egress-block.service"
+  [[ -f "$src" ]] || src="${SCRIPTS_ROOT}/odoo-egress-block.service"
+  [[ -f "$src" ]] || die "Unit template tidak ada: scripts/odoo-egress-block.service"
+  need_root
+  sed "s/@ODOO_SERVICE@/${ODOO_SERVICE}/g" "$src" > "$dest"
+  chmod 0644 "$dest"
+  log "Unit systemd: ${dest}"
 }
 
 db_exists() {
