@@ -27,4 +27,25 @@ for f in \
   "${ROOT}"/scripts/*.sh
 do
   [[ -f "$f" ]] || continue
-  rel="${f#
+  check "bash -n $(basename "$f")" bash -n "$f"
+done
+
+echo "=== CLI help / version ==="
+check "odoo-toolkit help" "${ROOT}/bin/odoo-toolkit" help
+check "odoo-toolkit version" "${ROOT}/bin/odoo-toolkit" version
+check "odoo-toolkit --version" "${ROOT}/bin/odoo-toolkit" --version
+check "flags after subcommand" "${ROOT}/bin/odoo-toolkit" help --dry-run
+check "VERSION file" test -s "${ROOT}/VERSION"
+
+echo "=== common.sh load ==="
+check "source common.sh" bash -c "source '${ROOT}/lib/common.sh' && toolkit_version"
+
+echo "=== Config example valid ==="
+check "source toolkit.conf.example" bash -c "source '${ROOT}/config/toolkit.conf.example'"
+
+echo "=== Unit template ==="
+check "egress unit template" test -f "${ROOT}/scripts/odoo-egress-block.service"
+
+echo
+echo "Hasil: ${PASS} pass, ${FAIL} fail"
+[[ "$FAIL" -eq 0 ]]
