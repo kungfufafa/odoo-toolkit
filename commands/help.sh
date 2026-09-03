@@ -49,5 +49,5 @@ Flag global:
   --force          Paksa operasi destruktif
 
 Variabel env: DB, ODOO_DEB, NEW_BASE_URL, EGRESS_MODE, INSTALL_DIR, ...
-  OTK_NO_TUI=1     Jangan buka TUI (tetap tampilkan help)
+  OTK_NO_TUI=1     Jangan buka TUI saat tanpa argumen (tetap tampilkan help)
 HELP

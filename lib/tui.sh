@@ -40,10 +40,9 @@ tui_menu_desc() {
 }
 
 tui_init_db_args() {
-  local db="$1" modules="$2" demo="$3" password="${4:-}"
+  local db="$1" modules="$2" demo="$3"
   printf '%s\n' --db "$db" --modules "$modules"
   [[ "$demo" == "1" ]] && printf '%s\n' --demo
-  [[ -n "$password" ]] && printf '%s\n' --password "$password"
 }
 
 tui_list_bundles() {
@@ -106,5 +105,5 @@ tui_render_menu() {
     [[ "$i" -eq "$selected" ]] && sel=1
     ui_menu_option "$i" "$(tui_menu_title "$i")" "$(tui_menu_desc "$i")" "$sel"
   done
-  printf '\n  %s↑↓ atau j/k  ·  Enter  ·  1–9  ·  Q keluar%s\n' "${OTK_GRAY}" "${OTK_NC}"
+  printf '\n  %s↑↓ atau j/k  ·  Enter  ·  1–9  ·  ? bantuan  ·  Q keluar%s\n' "${OTK_GRAY}" "${OTK_NC}"
 }

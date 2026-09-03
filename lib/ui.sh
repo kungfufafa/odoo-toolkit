@@ -127,16 +127,15 @@ ui_map_key() {
     q|Q) printf 'QUIT\n' ;;
     j|J) printf 'DOWN\n' ;;
     k|K) printf 'UP\n' ;;
-    h|H) printf 'LEFT\n' ;;
-    l|L) printf 'RIGHT\n' ;;
     $'\x03') printf 'QUIT\n' ;;
     $'\x1b')
       case "${a}${b}" in
+        '') printf 'QUIT\n' ;;
         '[A'|'OA') printf 'UP\n' ;;
         '[B'|'OB') printf 'DOWN\n' ;;
         '[C'|'OC') printf 'RIGHT\n' ;;
         '[D'|'OD') printf 'LEFT\n' ;;
-        *) printf 'QUIT\n' ;;
+        *) printf 'OTHER\n' ;;
       esac
       ;;
     [[:print:]]) printf 'CHAR:%s\n' "$key" ;;
@@ -145,9 +144,10 @@ ui_map_key() {
 }
 
 ui_read_key() {
-  local key="" a="" b=""
+  local key="" a="" b="" token=""
+  UI_KEY=""
   if ! IFS= read -r -s -n 1 key; then
-    printf 'QUIT\n'
+    UI_KEY="QUIT"
     return 0
   fi
   if [[ "$key" == $'\x1b' ]]; then
@@ -155,13 +155,14 @@ ui_read_key() {
       if [[ "$a" == '[' || "$a" == 'O' ]]; then
         IFS= read -r -s -n 1 -t 0.2 b || b=""
       fi
-      ui_map_key "$key" "$a" "$b"
+      token="$(ui_map_key "$key" "$a" "$b")"
     else
-      ui_map_key "$key"
+      token="$(ui_map_key "$key")"
     fi
+    UI_KEY="$token"
     return 0
   fi
-  ui_map_key "$key"
+  UI_KEY="$(ui_map_key "$key")"
 }
 
 ui_ask() {
@@ -172,9 +173,9 @@ ui_ask() {
     printf '%s%s%s: ' "${OTK_CYAN}" "$prompt" "${OTK_NC}" >&2
   fi
   if [[ -t 0 ]]; then
-    IFS= read -r -e reply || true
+    IFS= read -r -e reply || return 1
   else
-    IFS= read -r reply || true
+    IFS= read -r reply || return 1
   fi
   if [[ -z "$reply" ]]; then
     printf '%s' "$default"
@@ -183,15 +184,23 @@ ui_ask() {
   fi
 }
 
+ui_ask_secret() {
+  local prompt="$1" reply=""
+  printf '%s%s%s: ' "${OTK_CYAN}" "$prompt" "${OTK_NC}" >&2
+  IFS= read -r -s reply || return 1
+  printf '\n' >&2
+  printf '%s' "$reply"
+}
+
 ui_ask_yesno() {
   local prompt="$1" default="${2:-n}" reply
-  reply="$(ui_ask "$prompt" "$default")"
+  reply="$(ui_ask "$prompt" "$default")" || return 1
   [[ "$reply" =~ ^[Yy] ]]
 }
 
 ui_pause() {
   printf '\n%sTekan tombol apa saja untuk kembali ke menu...%s' "${OTK_GRAY}" "${OTK_NC}" >&2
-  ui_read_key >/dev/null || true
+  ui_read_key
   printf '\n' >&2
 }
 

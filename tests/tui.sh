@@ -68,6 +68,9 @@ assert_eq "ESC alone quits" "QUIT" "$(ui_map_key $'\x1b')"
 assert_eq "wrap down from last" "1" "$(ui_wrap_index 8 8 1)"
 assert_eq "wrap up from first" "8" "$(ui_wrap_index 1 8 -1)"
 assert_eq "increment" "3" "$(ui_wrap_index 2 8 1)"
+assert_eq "wrap down at menu count 9" "1" "$(ui_wrap_index 9 9 1)"
+assert_eq "h is help char not left" "CHAR:h" "$(ui_map_key h)"
+assert_eq "unknown CSI is OTHER" "OTHER" "$(ui_map_key $'\x1b' '[' 'Z')"
 
 OTK_NO_TUI=1 OTK_FORCE_TUI=0 assert_ok "NO_TUI blocks launch" \
   bash -c 'source "'"${ROOT}"'/lib/ui.sh"; ! ui_should_launch_tui'
@@ -103,14 +106,22 @@ else
   PASS=$((PASS + 1))
 fi
 
-mapfile -t args < <(tui_init_db_args "shop" "base,sale" "0" "s3cret")
+if ui_ask "x" "d" </dev/null >/dev/null 2>/dev/null; then
+  echo "  FAIL: ui_ask EOF does not accept default"
+  FAIL=$((FAIL + 1))
+else
+  echo "  PASS: ui_ask EOF cancels"
+  PASS=$((PASS + 1))
+fi
+
+mapfile -t args < <(tui_init_db_args "shop" "base,sale" "0")
 joined="${args[*]}"
 assert_contains "init-db includes --db" "--db shop" "$joined"
 assert_contains "init-db includes modules" "--modules base,sale" "$joined"
-assert_contains "init-db includes password" "--password s3cret" "$joined"
+assert_ok "init-db password stays off argv" bash -c "[[ \"${joined}\" != *--password* ]]"
 assert_ok "init-db without demo flag" bash -c "[[ \"${joined}\" != *--demo* ]]"
 
-mapfile -t args < <(tui_init_db_args "shop" "base" "1" "")
+mapfile -t args < <(tui_init_db_args "shop" "base" "1")
 joined="${args[*]}"
 assert_contains "init-db demo flag" "--demo" "$joined"
 
@@ -143,8 +154,35 @@ assert_contains "forced TUI shows Setup" "Setup" "$tui_out"
 assert_contains "forced TUI shows Backup" "Backup" "$tui_out"
 assert_contains "forced TUI shows Restore" "Restore" "$tui_out"
 
-timeout 4s bash -c "printf 'q' | OTK_FORCE_TUI=1 '${ROOT}/bin/odoo-toolkit'" >/tmp/otk-q.out 2>/tmp/otk-q.err
-assert_eq "q exits TUI successfully" "0" "$?"
+qrc=0
+timeout 4s bash -c "printf 'q' | OTK_FORCE_TUI=1 '${ROOT}/bin/odoo-toolkit'" >/tmp/otk-q.out 2>/tmp/otk-q.err || qrc=$?
+assert_eq "q exits TUI successfully" "0" "$qrc"
+
+int_rc=0
+python3 - "${ROOT}/bin/odoo-toolkit" <<'PY' || int_rc=$?
+import os, signal, subprocess, sys, time
+binpath = sys.argv[1]
+env = os.environ.copy()
+env["OTK_FORCE_TUI"] = "1"
+p = subprocess.Popen(
+    [binpath, "tui"],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+    env=env,
+    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+)
+time.sleep(0.4)
+p.send_signal(signal.SIGINT)
+sys.exit(p.wait(timeout=5))
+PY
+if [[ "$int_rc" -eq 130 ]]; then
+  echo "  PASS: SIGINT exits 130"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: SIGINT exits 130 (got ${int_rc})"
+  FAIL=$((FAIL + 1))
+fi
 
 echo
 echo "Hasil TUI: ${PASS} pass, ${FAIL} fail"
