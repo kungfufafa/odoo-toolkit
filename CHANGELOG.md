@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — Menu TUI interaktif
+
+- `odoo-toolkit` tanpa argumen di TTY membuka menu TUI (panah / j-k / angka / Enter / Q)
+- Wizard untuk setup, database baru, backup, restore, dan hardening — tidak perlu hafal flag
+- Perintah `tui` / `menu`; `OTK_NO_TUI=1` tetap menampilkan help (aman untuk skrip)
+- Help, README, dan pesan install mengarah ke menu interaktif
+
 ## 1.0.2 — Rapikan struktur CLI
 
 - Satu jalur install: `install.sh` dan `self-install` memanggil `install_toolkit_to`

@@ -24,6 +24,10 @@ DRY_RUN="${DRY_RUN:-0}"
 FORCE="${FORCE:-0}"
 ASSUME_YES="${ASSUME_YES:-0}"
 
+# shellcheck source=ui.sh
+# shellcheck disable=SC1091
+[[ -f "${TOOLKIT_ROOT}/lib/ui.sh" ]] && source "${TOOLKIT_ROOT}/lib/ui.sh"
+
 toolkit_version() {
   local f="${TOOLKIT_ROOT}/VERSION"
   if [[ -f "$f" ]]; then
@@ -33,8 +37,21 @@ toolkit_version() {
   fi
 }
 
-log() { printf '[odoo-toolkit] %s\n' "$*"; }
-die() { log "ERROR: $*"; exit 1; }
+log() {
+  if [[ -n "${OTK_CYAN:-}" ]]; then
+    printf '%s[odoo-toolkit]%s %s\n' "${OTK_CYAN}" "${OTK_NC}" "$*"
+  else
+    printf '[odoo-toolkit] %s\n' "$*"
+  fi
+}
+die() {
+  if [[ -n "${OTK_RED:-}" ]]; then
+    printf '%s[odoo-toolkit]%s %sERROR:%s %s\n' "${OTK_CYAN}" "${OTK_NC}" "${OTK_RED}" "${OTK_NC}" "$*"
+  else
+    log "ERROR: $*"
+  fi
+  exit 1
+}
 
 need_root() {
   [[ "${EUID}" -eq 0 ]] || die "Jalankan sebagai root (sudo)"

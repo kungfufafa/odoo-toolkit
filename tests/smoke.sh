@@ -22,7 +22,7 @@ echo "=== Syntax check ==="
 for f in \
   "${ROOT}"/bin/odoo-toolkit \
   "${ROOT}"/install.sh \
-  "${ROOT}"/lib/common.sh \
+  "${ROOT}"/lib/*.sh \
   "${ROOT}"/commands/*.sh \
   "${ROOT}"/scripts/*.sh
 do
@@ -45,6 +45,15 @@ check "source toolkit.conf.example" bash -c "source '${ROOT}/config/toolkit.conf
 
 echo "=== Unit template ==="
 check "egress unit template" test -f "${ROOT}/scripts/odoo-egress-block.service"
+
+echo "=== TUI ==="
+if bash "${ROOT}/tests/tui.sh"; then
+  echo "  PASS: tui suite"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: tui suite"
+  FAIL=$((FAIL + 1))
+fi
 
 echo
 echo "Hasil: ${PASS} pass, ${FAIL} fail"
