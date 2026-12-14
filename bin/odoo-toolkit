@@ -2,7 +2,13 @@
 # Odoo Toolkit — install, migrate, restore, harden.
 set -euo pipefail
 
-TOOLKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve symlink (/usr/local/bin/odoo-toolkit -> /opt/odoo-toolkit/bin/odoo-toolkit)
+_OTK_SELF="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+  _OTK_SELF="$(readlink -f "$_OTK_SELF" 2>/dev/null || echo "$_OTK_SELF")"
+fi
+TOOLKIT_ROOT="$(cd "$(dirname "$_OTK_SELF")/.." && pwd)"
+unset _OTK_SELF
 # shellcheck source=../lib/common.sh
 # shellcheck disable=SC1091
 source "${TOOLKIT_ROOT}/lib/common.sh"
@@ -66,6 +72,7 @@ case "$CMD" in
   init-db|new-db)       run_command init-db "$@" ;;
   export|backup)        run_command export "$@" ;;
   import|restore)       run_command import "$@" ;;
+  migrate|move)         run_command migrate "$@" ;;
   harden)               run_command harden "$@" ;;
   status)               run_command status "$@" ;;
   tui|menu)             run_command tui "$@" ;;

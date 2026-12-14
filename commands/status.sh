@@ -14,6 +14,11 @@ echo "  DB         : ${DB:-$(detect_primary_db 2>/dev/null || echo '?')}"
 echo "  DATA_DIR   : $(conf_data_dir)"
 echo "  Odoo pkg   : $(odoo_pkg_version)"
 echo "  LAN CIDR   : $(resolve_lan_cidr)"
+if odoo_user_is_login_user 2>/dev/null; then
+  echo "  ODOO_USER  : ${ODOO_USER} (akun login — egress whitelist/strict dilewati otomatis)"
+else
+  echo "  ODOO_USER  : ${ODOO_USER}"
+fi
 echo
 echo "=== Service ==="
 odoo_service is-active 2>/dev/null || echo "  ${ODOO_SERVICE}: tidak aktif"

@@ -13,16 +13,33 @@ ODOO_DEB="${ODOO_DEB:-${1:-}}"
 
 log "Install dependencies..."
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y postgresql postgresql-client python3 python3-pip \
+apt-get update -qq || warn "apt-get update gagal — lanjut dengan index yang ada"
+apt_install postgresql postgresql-client python3 python3-pip \
   zstd rsync nftables wget curl libxml2-dev libxslt1-dev libldap2-dev \
-  libsasl2-dev libjpeg-dev libpq-dev libffi-dev
+  libsasl2-dev libjpeg-dev libpq-dev libffi-dev || die "Gagal memasang dependency dasar"
 
 if ! command -v odoo >/dev/null 2>&1; then
   log "Install Odoo deb: ${ODOO_DEB}"
-  dpkg -i "$ODOO_DEB" || apt-get install -f -y
+  if ! dpkg -i "$ODOO_DEB"; then
+    log "dpkg butuh dependency — melengkapi lewat apt-get install -f"
+    apt_install -f || die "Dependency Odoo belum lengkap. Cek: sudo apt-get install -f"
+  fi
 else
   log "Odoo sudah terpasang: $(odoo_pkg_version)"
+fi
+dpkg-query -W -f='${Status}' odoo 2>/dev/null | grep -q 'install ok installed' || \
+  die "Paket odoo belum terkonfigurasi penuh. Jalankan: sudo apt-get install -f"
+
+ensure_odoo_python_deps
+odoo_import_check || warn "Lanjut, tetapi service Odoo kemungkinan gagal start"
+
+if odoo_user_is_login_user; then
+  warn_box "User '${ODOO_USER}' adalah akun login (bukan user sistem)" \
+    "Odoo akan berjalan sebagai user yang juga dipakai login SSH." \
+    "Firewall egress (EGRESS_MODE=whitelist/strict) memblokir per-uid," \
+    "sehingga ikut memutus koneksi keluar sesi login Anda." \
+    "Saran: set EGRESS_MODE=off di /etc/odoo/toolkit.conf, atau jalankan Odoo" \
+    "dengan user sistem terpisah (useradd -r) lalu set ODOO_USER."
 fi
 
 ensure_odoo_user
@@ -53,4 +70,8 @@ EOF
 fi
 
 systemctl enable "${ODOO_SERVICE}" 2>/dev/null || true
+# Service mungkin sudah start (dan gagal) dari postinst sebelum dependency lengkap
+odoo_service restart || true
+sleep 3
+odoo_service_diagnose || true
 log "Odoo siap. Versi: $(odoo_pkg_version)"

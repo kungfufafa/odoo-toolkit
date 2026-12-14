@@ -13,6 +13,15 @@ WHITELIST="${WHITELIST_FILE}"
 EGRESS_EXAMPLE="${TOOLKIT_ROOT}/config/egress-whitelist.example"
 need_root
 
+if [[ "$EGRESS_MODE" != "off" ]] && odoo_user_is_login_user && [[ "${EGRESS_FORCE:-0}" != "1" ]]; then
+  warn_box "Egress ${EGRESS_MODE} DILEWATI: user '${ODOO_USER}' adalah akun login" \
+    "Firewall egress memblokir koneksi keluar per-uid '${ODOO_USER}'. Karena user ini" \
+    "juga dipakai login (SSH/tool), koneksi keluar sesi Anda ikut terputus." \
+    "Solusi: jalankan Odoo dengan user sistem terpisah (useradd -r), set ODOO_USER," \
+    "atau paksa dengan EGRESS_FORCE=1 jika memang disengaja."
+  EGRESS_MODE=off
+fi
+
 log "Hardening: ${DB} | egress=${EGRESS_MODE} | LAN=${LAN_CIDR}"
 
 [[ -x "${SCRIPTS_ROOT}/disable-publisher-warranty.sh" ]] && \

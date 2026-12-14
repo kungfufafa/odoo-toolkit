@@ -104,7 +104,16 @@ tui_action_init_db() {
 
 tui_action_export() {
   tui_require_root || return 0
-  tui_heading "Backup / export"
+  tui_heading "Backup / pindah server"
+  local mode
+  printf '  1) Export bundle ke folder (backup / pindah manual)\n'
+  printf '  2) Pindahkan Odoo ke server lain via SSH (otomatis)\n\n'
+  mode="$(ui_ask "Pilih 1/2" "1")" || return 0
+  printf '\n'
+  if [[ "$mode" == "2" ]]; then
+    tui_action_migrate
+    return 0
+  fi
   local db out detected=""
   if declare -F detect_primary_db >/dev/null 2>&1; then
     detected="$(detect_primary_db 2>/dev/null || true)"
@@ -115,6 +124,43 @@ tui_action_export() {
   printf '\nAkan export database %s ke %s\n' "$db" "$out"
   ui_ask_yesno "Lanjutkan" "Y" || return 0
   ASSUME_YES=1 DB="$db" tui_run_cmd export "$out"
+}
+
+tui_action_migrate() {
+  local target port key url cutover=0 db detected=""
+  if declare -F detect_primary_db >/dev/null 2>&1; then
+    detected="$(detect_primary_db 2>/dev/null || true)"
+  fi
+  printf 'Server tujuan cukup Ubuntu fresh dengan SSH + sudo. PostgreSQL & Odoo dipasang otomatis.\n\n'
+  target="$(ui_ask "Server tujuan (user@host)" "")" || return 0
+  printf '\n'
+  if ! tui_valid_ssh_target "$target"; then
+    ui_err "Format harus user@host, contoh: root@10.0.0.20"
+    ui_pause
+    return 0
+  fi
+  port="$(ui_ask "Port SSH" "22")" || return 0
+  printf '\n'
+  key="$(ui_ask "File private key (kosong = default)" "")" || return 0
+  printf '\n'
+  db="$(ui_ask "Database" "${DB:-${detected}}")" || return 0
+  printf '\n'
+  url="$(ui_ask "URL di server baru (kosong = http://host:8069)" "")" || return 0
+  printf '\n'
+  if ui_ask_yesno "Cutover: matikan Odoo di server ini setelah sukses" "n"; then
+    cutover=1
+  fi
+  local -a args=()
+  mapfile -t args < <(tui_migrate_args "$target" "$port" "$key" "$url" "$cutover")
+  printf '\nCek koneksi & rencana dulu (dry-run)...\n'
+  if ! DB="$db" DRY_RUN=1 bash "${TOOLKIT_ROOT}/commands/migrate.sh" "${args[@]}"; then
+    ui_err "Pengecekan gagal — perbaiki masalah di atas lalu ulangi."
+    ui_pause
+    return 0
+  fi
+  printf '\n'
+  ui_ask_yesno "Jalankan migrasi sekarang" "n" || return 0
+  ASSUME_YES=1 DB="$db" tui_run_cmd migrate "${args[@]}"
 }
 
 tui_action_restore() {
@@ -137,7 +183,7 @@ tui_action_restore() {
       bundle="$choice"
     fi
   else
-    bundle="$(ui_ask "Path bundle (.tar.zst / .tar.gz)" "")" || return 0
+    bundle="$(ui_ask "Path backup (.tar.zst / .tar.gz / .zip Odoo)" "")" || return 0
     printf '\n'
   fi
   if [[ -z "$bundle" || ! -f "$bundle" ]]; then
@@ -145,11 +191,30 @@ tui_action_restore() {
     ui_pause
     return 0
   fi
-  url="$(ui_ask "URL baru setelah migrasi (kosong = biarkan)" "${NEW_BASE_URL:-}")" || return 0
+  local db="" neutralize=0
+  local -a extra=()
+  if [[ "$bundle" == *.zip ]]; then
+    printf '\nBackup .zip Odoo (Database Manager / odoo.com / Odoo.sh)\n\n'
+    db="$(ui_ask "Nama database tujuan" "${DB:-production}")" || return 0
+    printf '\n'
+    if ! tui_valid_db_name "$db"; then
+      ui_err "Nama database tidak valid: ${db}"
+      ui_pause
+      return 0
+    fi
+    extra+=(--db "$db")
+  fi
+  url="$(ui_ask "URL baru setelah migrasi (kosong = otomatis)" "${NEW_BASE_URL:-}")" || return 0
+  printf '\n'
+  if ui_ask_yesno "Server uji? Netralkan email keluar & cron" "n"; then
+    neutralize=1
+  fi
   printf '\nAkan restore: %s\n' "$bundle"
+  [[ -n "$db" ]] && printf 'Database    : %s\n' "$db"
   [[ -n "$url" ]] && printf 'NEW_BASE_URL=%s\n' "$url"
+  [[ "$neutralize" == "1" ]] && printf 'Netralkan   : ya\n'
   ui_ask_yesno "Lanjutkan (database tujuan akan ditimpa jika ada)" "n" || return 0
-  ASSUME_YES=1 NEW_BASE_URL="$url" tui_run_cmd import "$bundle"
+  ASSUME_YES=1 NEW_BASE_URL="$url" NEUTRALIZE="$neutralize" tui_run_cmd import "$bundle" "${extra[@]}"
 }
 
 tui_action_harden() {
@@ -161,7 +226,12 @@ tui_action_harden() {
   fi
   db="$(ui_ask "Database" "${DB:-${detected}}")" || return 0
   printf '\n'
-  mode="$(ui_ask "Egress mode (whitelist / strict / off)" "${EGRESS_MODE:-whitelist}")" || return 0
+  local default_mode="${EGRESS_MODE:-whitelist}"
+  if declare -F odoo_user_is_login_user >/dev/null 2>&1 && odoo_user_is_login_user; then
+    ui_warn "User '${ODOO_USER}' adalah akun login — egress whitelist/strict akan memblokir sesi Anda."
+    default_mode=off
+  fi
+  mode="$(ui_ask "Egress mode (whitelist / strict / off)" "$default_mode")" || return 0
   printf '\n'
   if ! tui_valid_egress "$mode"; then
     ui_err "EGRESS_MODE tidak valid: ${mode}"

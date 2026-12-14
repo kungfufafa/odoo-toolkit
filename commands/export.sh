@@ -35,6 +35,19 @@ if [[ "$STOP_ODOO" == "1" ]]; then
 else
   RESTART_AFTER=0
 fi
+EXPORT_DONE=0
+export_cleanup() {
+  local rc=$?
+  if [[ "$EXPORT_DONE" != "1" ]]; then
+    rm -rf "$BUNDLE_DIR"
+    if [[ "$RESTART_AFTER" == "1" && "${KEEP_STOPPED:-0}" != "1" ]]; then
+      warn "Export gagal — menyalakan lagi Odoo"
+      odoo_service start || true
+    fi
+  fi
+  exit "$rc"
+}
+trap export_cleanup EXIT
 
 pg_dump_as_postgres "$DB" "${STAGING}/database.dump"
 
@@ -92,7 +105,7 @@ export BUNDLE_FORMAT EXPORT_DB="$DB" EXPORT_DATA_DIR="$(conf_data_dir)"
 export EXPORT_INSTALL_DIR="$INSTALL_DIR" EXPORT_ODOO_CONF="$ODOO_CONF"
 export EXPORT_HAS_FILESTORE="$([[ -n "$FILESTORE" ]] && echo 1 || echo 0)"
 export EXPORT_DBFILTER="$(conf_get dbfilter || true)"
-export EXPORT_TOOLKIT_VERSION="1.0.0"
+export EXPORT_TOOLKIT_VERSION="$(toolkit_version)"
 
 python3 - "${STAGING}/manifest.json" "$ADDONS_META" <<'PY'
 import json, datetime, os, socket, subprocess, sys
@@ -137,8 +150,13 @@ else
 fi
 
 rm -rf "$BUNDLE_DIR"
+EXPORT_DONE=1
 
-[[ "$RESTART_AFTER" == "1" ]] && odoo_service start || true
+if [[ "${KEEP_STOPPED:-0}" == "1" ]]; then
+  log "Odoo dibiarkan mati (KEEP_STOPPED=1)"
+elif [[ "$RESTART_AFTER" == "1" ]]; then
+  odoo_service start || true
+fi
 
 log "SELESAI: ${FINAL}"
 du -sh "$FINAL"

@@ -8,6 +8,18 @@ if [[ -z "${TOOLKIT_ROOT:-}" ]]; then
 fi
 SCRIPTS_ROOT="${SCRIPTS_ROOT:-${TOOLKIT_ROOT}/scripts}"
 
+# Variabel yang diset lewat environment (mis. DB=x odoo-toolkit export) harus menang
+# atas nilai di toolkit.conf. Catat sebelum default & config diterapkan.
+_OTK_ENV_KEYS=(DB DATA_DIR OUTPUT_DIR STOP_ODOO APPLY_HARDENING EGRESS_MODE EGRESS_LAN_CIDR
+  NEW_BASE_URL INSTALL_DIR ODOO_CONF ODOO_SERVICE ODOO_USER ODOO_DEB WHITELIST_FILE)
+declare -A _OTK_ENV_OVERRIDES=()
+for _k in "${_OTK_ENV_KEYS[@]}"; do
+  if [[ -n "${!_k+x}" ]] && declare -p "$_k" 2>/dev/null | grep -q '^declare -[a-zA-Z]*x'; then
+    _OTK_ENV_OVERRIDES[$_k]="${!_k}"
+  fi
+done
+unset _k
+
 INSTALL_DIR="${INSTALL_DIR:-/opt/odoo-toolkit}"
 ODOO_CONF="${ODOO_CONF:-/etc/odoo/odoo.conf}"
 ODOO_SERVICE="${ODOO_SERVICE:-odoo}"
@@ -53,6 +65,25 @@ die() {
   exit 1
 }
 
+warn() {
+  if [[ -n "${OTK_YELLOW:-}" ]]; then
+    printf '%s[odoo-toolkit]%s %sWARNING:%s %s\n' "${OTK_CYAN}" "${OTK_NC}" "${OTK_YELLOW}" "${OTK_NC}" "$*" >&2
+  else
+    printf '[odoo-toolkit] WARNING: %s\n' "$*" >&2
+  fi
+}
+
+# Kotak peringatan multi-baris: warn_box "Judul" "baris 1" "baris 2" ...
+warn_box() {
+  local title="$1" line
+  shift
+  printf '\n%s┌─ %s%s\n' "${OTK_YELLOW:-}" "$title" "${OTK_NC:-}" >&2
+  for line in "$@"; do
+    printf '%s│%s %s\n' "${OTK_YELLOW:-}" "${OTK_NC:-}" "$line" >&2
+  done
+  printf '%s└─%s\n\n' "${OTK_YELLOW:-}" "${OTK_NC:-}" >&2
+}
+
 need_root() {
   [[ "${EUID}" -eq 0 ]] || die "Jalankan sebagai root (sudo)"
 }
@@ -75,6 +106,9 @@ run() {
 
 load_config() {
   local f
+  # DB yang sudah ditentukan (env, --db, atau manifest bundle) TIDAK boleh ditimpa
+  # oleh DB= di toolkit.conf — bisa menimpa database yang salah saat restore.
+  local _keep_db="${DB:-}"
   for f in \
     "${TOOLKIT_ROOT}/config/toolkit.conf.example" \
     "${TOOLKIT_ROOT}/toolkit.local.conf" \
@@ -86,6 +120,11 @@ load_config() {
     # shellcheck disable=SC1090
     source "$f"
   done
+  local _k
+  for _k in "${!_OTK_ENV_OVERRIDES[@]}"; do
+    printf -v "$_k" '%s' "${_OTK_ENV_OVERRIDES[$_k]}"
+  done
+  [[ -n "$_keep_db" ]] && DB="$_keep_db"
   INSTALL_DIR="${INSTALL_DIR:-/opt/odoo-toolkit}"
   ODOO_CONF="${ODOO_CONF:-/etc/odoo/odoo.conf}"
   ODOO_SERVICE="${ODOO_SERVICE:-odoo}"
@@ -197,7 +236,8 @@ psql_as_postgres() {
 
 pg_dump_as_postgres() {
   local db="$1" out="$2"
-  su -s /bin/bash postgres -c "$(printf '%q ' pg_dump -Fc -p "$(db_port)" -f "$out" "$db")"
+  # Tulis lewat stdout: user postgres tidak punya izin tulis ke folder milik root
+  su -s /bin/bash postgres -c "$(printf '%q ' pg_dump -Fc -p "$(db_port)" "$db")" > "$out"
 }
 
 detect_filestore() {
@@ -358,4 +398,133 @@ http_wait() {
     sleep 2
   done
   return 1
+}
+
+human_bytes() {
+  local b="${1:-0}"
+  python3 -c 'import sys
+b=float(sys.argv[1])
+for u in ("B","KB","MB","GB","TB"):
+    if b < 1024 or u == "TB":
+        print(f"{b:.1f} {u}" if u != "B" else f"{int(b)} B"); break
+    b /= 1024' "$b"
+}
+
+# Byte kosong pada filesystem yang memuat $1 (naik ke parent jika path belum ada)
+free_bytes() {
+  local path="$1"
+  while [[ ! -e "$path" && "$path" != "/" ]]; do path="$(dirname "$path")"; done
+  df -PB1 "$path" 2>/dev/null | awk 'NR==2 {print $4}'
+}
+
+# Petunjuk perbesar disk bila volume group LVM masih punya ruang kosong
+lvm_free_hint() {
+  local path="$1" dev vg_free lv
+  command -v vgs >/dev/null 2>&1 || return 0
+  dev="$(df -P "$path" 2>/dev/null | awk 'NR==2 {print $1}')"
+  [[ "$dev" == /dev/mapper/* || "$dev" == /dev/*/* ]] || return 0
+  lv="$(lvs --noheadings -o lv_path "$dev" 2>/dev/null | tr -d ' ')" || return 0
+  [[ -n "$lv" ]] || return 0
+  vg_free="$(vgs --noheadings --units b --nosuffix -o vg_free "$(lvs --noheadings -o vg_name "$dev" 2>/dev/null | tr -d ' ')" 2>/dev/null | tr -d ' ' | cut -d. -f1)"
+  [[ "$vg_free" =~ ^[0-9]+$ ]] && (( vg_free > 1073741824 )) || return 0
+  echo "LVM masih punya $(human_bytes "$vg_free") kosong → sudo lvextend -r -l +100%FREE ${lv}"
+}
+
+# ensure_space PATH BYTES "keterangan" — die dengan petunjuk bila kurang
+ensure_space() {
+  local path="$1" needed="$2" what="${3:-data}" avail hint
+  avail="$(free_bytes "$path")"
+  [[ "$avail" =~ ^[0-9]+$ ]] || return 0
+  if (( avail < needed )); then
+    hint="$(lvm_free_hint "$path" || true)"
+    warn_box "Ruang disk tidak cukup" \
+      "Untuk ${what} butuh sekitar $(human_bytes "$needed") di ${path}" \
+      "Tersedia: $(human_bytes "$avail")" \
+      ${hint:+"$hint"}
+    [[ "$FORCE" == "1" ]] && { warn "--force: tetap lanjut"; return 0; }
+    die "Ruang disk kurang. Tambah disk lalu ulangi (atau --force untuk tetap lanjut)."
+  fi
+  log "Ruang disk OK: butuh ~$(human_bytes "$needed"), tersedia $(human_bytes "$avail") (${what})"
+}
+
+# Benar jika ODOO_USER adalah akun login manusia (uid >= 1000 dengan shell login).
+# Firewall egress berbasis uid akan ikut memblokir sesi SSH/tool milik user ini.
+odoo_user_is_login_user() {
+  local user="${1:-$ODOO_USER}" entry uid shell
+  entry="$(getent passwd "$user" 2>/dev/null)" || return 1
+  uid="$(cut -d: -f3 <<<"$entry")"
+  shell="$(cut -d: -f7 <<<"$entry")"
+  [[ "$uid" =~ ^[0-9]+$ ]] || return 1
+  (( uid >= 1000 && uid < 60000 )) || return 1
+  case "$shell" in
+    */nologin|*/false|"") return 1 ;;
+  esac
+  return 0
+}
+
+# apt-get install dengan retry: update + --fix-missing, lalu mirror cadangan sementara
+# (mis. mirror lokal balas 403). Tidak mengubah /etc/apt/sources.list*.
+APT_FALLBACK_MIRROR="${APT_FALLBACK_MIRROR:-http://archive.ubuntu.com/ubuntu/}"
+apt_install() {
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get install -y "$@" && return 0
+  warn "apt-get install gagal — coba apt-get update + --fix-missing"
+  apt-get update -qq || true
+  apt-get install -y --fix-missing "$@" && return 0
+  [[ -n "$APT_FALLBACK_MIRROR" ]] || return 1
+  warn "Masih gagal (mirror mungkin menolak / 403). Coba mirror cadangan: ${APT_FALLBACK_MIRROR}"
+  local tmp f
+  tmp="$(mktemp -d)"
+  mkdir -p "${tmp}/sources.list.d"
+  for f in /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list /etc/apt/sources.list; do
+    [[ -s "$f" ]] || continue
+    sed -E "s#https?://[a-z]{2}\.archive\.ubuntu\.com/ubuntu/?#${APT_FALLBACK_MIRROR}#g" "$f" \
+      > "${tmp}/sources.list.d/$(basename "$f" | sed 's/^sources\.list$/main.list/')"
+  done
+  local -a opts=(-o "Dir::Etc::sourcelist=/dev/null" -o "Dir::Etc::sourceparts=${tmp}/sources.list.d")
+  local rc=0
+  apt-get "${opts[@]}" update -qq && apt-get "${opts[@]}" install -y "$@" || rc=$?
+  rm -rf "$tmp"
+  if [[ "$rc" -ne 0 ]]; then
+    warn_box "Gagal memasang paket: $*" \
+      "Cek koneksi/mirror apt. Ganti mirror di /etc/apt/sources.list.d/ubuntu.sources" \
+      "lalu jalankan: sudo apt-get update && sudo apt-get install -f"
+    return 1
+  fi
+  log "Terpasang lewat mirror cadangan (${APT_FALLBACK_MIRROR})"
+}
+
+# Python dependency yang sering hilang di Ubuntu 24.04 (lxml >= 5.2 memisahkan html.clean)
+ensure_odoo_python_deps() {
+  if ! python3 -c 'import lxml.html.clean' >/dev/null 2>&1; then
+    log "lxml.html.clean terpisah (lxml >= 5.2 / Ubuntu 24.04) — pasang python3-lxml-html-clean"
+    apt_install python3-lxml-html-clean || \
+      warn "python3-lxml-html-clean gagal dipasang — Odoo 16 tidak akan bisa start"
+  fi
+}
+
+# Cek Odoo bisa di-import (deteksi dependency Python yang hilang sebelum service gagal)
+odoo_import_check() {
+  local out
+  if out="$(cd / && python3 -c 'import odoo, odoo.tools.mail, odoo.modules' 2>&1)"; then
+    return 0
+  fi
+  warn_box "Odoo gagal di-import oleh Python" "$(tail -n 2 <<<"$out")" \
+    "Pasang paket yang disebut di atas (apt), lalu: sudo systemctl restart ${ODOO_SERVICE}"
+  return 1
+}
+
+# Tampilkan penyebab bila service Odoo gagal start
+odoo_service_diagnose() {
+  local lines
+  odoo_service is-active >/dev/null 2>&1 && return 0
+  lines="$(journalctl -u "${ODOO_SERVICE}" --no-pager -n 40 2>/dev/null | grep -E 'Error|error:|Exception' | tail -n 3 || true)"
+  warn_box "Service ${ODOO_SERVICE} tidak aktif" \
+    "${lines:-Lihat: journalctl -u ${ODOO_SERVICE} -n 50}" \
+    "Detail: journalctl -u ${ODOO_SERVICE} -n 50 --no-pager"
+  return 1
+}
+
+host_ip() {
+  hostname -I 2>/dev/null | awk '{print $1}'
 }
