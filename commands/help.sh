@@ -22,9 +22,18 @@ Migrasi / backup:
   sudo odoo-toolkit export
   scp /var/backups/odoo-toolkit-*.tar.zst root@TUJUAN:/var/backups/
 
-Restore / pindah server:
+Pindah server otomatis via SSH (export + kirim + setup + restore + verifikasi):
+  sudo odoo-toolkit migrate root@IP-BARU --dry-run      # cek dulu
+  sudo odoo-toolkit migrate root@IP-BARU                # salin, server ini tetap jalan
+  sudo odoo-toolkit migrate root@IP-BARU --cutover      # pindah final, server ini dimatikan
+
+Restore / pindah server manual:
   sudo ODOO_DEB=/path/odoo_16.deb odoo-toolkit setup    # jika Odoo belum ada
   sudo NEW_BASE_URL=https://odoo.domain.com odoo-toolkit restore /var/backups/odoo-toolkit-*.tar.zst
+
+Restore backup .zip Odoo (Database Manager / odoo.com / Odoo.sh):
+  sudo odoo-toolkit restore "/path/Backup Odoo.zip" --db production
+  sudo odoo-toolkit restore backup.zip --db staging --neutralize   # server uji
 
 Perintah:
   (tanpa argumen)  Menu interaktif TUI
@@ -35,7 +44,8 @@ Perintah:
   init-config      Buat /etc/odoo/toolkit.conf otomatis
   init-db          Buat database Odoo baru
   export|backup    Backup bundle siap pindah server
-  import|restore   Restore bundle
+  import|restore   Restore bundle toolkit atau backup .zip Odoo
+  migrate|move     Pindahkan Odoo ke server lain via SSH (satu perintah)
   harden           Offline hardening (publisher, IAP, egress, UI)
   status           Cek konfigurasi & hardening
   scan             Pindai koneksi outbound Odoo
@@ -48,6 +58,8 @@ Flag global:
   --yes, -y        Lewati konfirmasi (hati-hati)
   --force          Paksa operasi destruktif
 
-Variabel env: DB, ODOO_DEB, NEW_BASE_URL, EGRESS_MODE, INSTALL_DIR, ...
+Variabel env: DB, ODOO_DEB, NEW_BASE_URL, EGRESS_MODE, INSTALL_DIR, NEUTRALIZE, ...
+  EGRESS_FORCE=1   Paksa firewall egress walau ODOO_USER adalah akun login
+  APT_FALLBACK_MIRROR  Mirror apt cadangan bila mirror utama gagal (default archive.ubuntu.com)
   OTK_NO_TUI=1     Jangan buka TUI saat tanpa argumen (tetap tampilkan help)
 HELP

@@ -14,7 +14,7 @@ tui_menu_title() {
     1) echo "Status" ;;
     2) echo "Setup" ;;
     3) echo "Database baru" ;;
-    4) echo "Backup" ;;
+    4) echo "Backup / Pindah" ;;
     5) echo "Restore" ;;
     6) echo "Hardening" ;;
     7) echo "Konfigurasi" ;;
@@ -29,7 +29,7 @@ tui_menu_desc() {
     1) echo "Kesehatan Odoo, database, dan hardening" ;;
     2) echo "Pasang PostgreSQL + Odoo dari file .deb" ;;
     3) echo "Buat database baru (modul, demo, password)" ;;
-    4) echo "Export bundle siap pindah server" ;;
+    4) echo "Export bundle, atau pindahkan Odoo ke server lain via SSH" ;;
     5) echo "Restore bundle + URL baru" ;;
     6) echo "Blok phone-home, IAP, egress whitelist" ;;
     7) echo "Tulis /etc/odoo/toolkit.conf" ;;
@@ -51,11 +51,29 @@ tui_list_bundles() {
   local -a files=()
   [[ -n "$dir" && -d "$dir" ]] || return 0
   shopt -s nullglob
-  files=("${dir}"/odoo-toolkit-*.tar.zst "${dir}"/odoo-toolkit-*.tar.gz)
+  files=("${dir}"/odoo-toolkit-*.tar.zst "${dir}"/odoo-toolkit-*.tar.gz "${dir}"/*.zip)
   shopt -u nullglob
   for f in "${files[@]}"; do
     [[ -f "$f" ]] && printf '%s\n' "$f"
   done
+}
+
+tui_valid_ssh_target() {
+  [[ "${1:-}" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$ ]]
+}
+
+tui_migrate_args() {
+  local target="$1" port="$2" key="$3" url="$4" cutover="$5"
+  printf '%s\n' "$target"
+  [[ -n "$port" && "$port" != "22" ]] && printf '%s\n' --port "$port"
+  [[ -n "$key" ]] && printf '%s\n' --identity "$key"
+  [[ -n "$url" ]] && printf '%s\n' --base-url "$url"
+  [[ "$cutover" == "1" ]] && printf '%s\n' --cutover
+  return 0
+}
+
+tui_valid_db_name() {
+  [[ "${1:-}" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]]
 }
 
 tui_valid_egress() {

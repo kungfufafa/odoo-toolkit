@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.0 — Pindah server via SSH, restore backup .zip Odoo & pengalaman restore lebih ramah
+
+### Fitur
+- Perintah baru `migrate USER@HOST`: export → rsync (checksum SHA256) → install toolkit + setup + restore di server tujuan → verifikasi data & HTTP. Mode `--cutover` mematikan server lama dengan rollback otomatis bila gagal; `--dry-run` untuk cek dulu
+- TUI: menu **Backup / Pindah** dengan wizard pindah server (dry-run otomatis sebelum eksekusi)
+- `export` mendukung `KEEP_STOPPED=1` dan mencatat versi toolkit yang benar di manifest
+- `restore` menerima backup `.zip` Odoo (Database Manager / odoo.com / Odoo.sh): `dump.sql` dialirkan langsung dari zip ke PostgreSQL dengan progres, filestore diekstrak aman
+- Opsi `--db NAMA` dan `--neutralize` (`odoo neutralize`) untuk restore
+- Laporan pasca-restore: identitas database (perusahaan, URL sumber, aktivitas terakhir, login admin), modul custom yang hilang, filestore kosong/tidak lengkap
+- `web.base.url` *.odoo.com otomatis diganti ke `http://IP:8069`
+- TUI restore: daftar file `.zip`, tanya nama database, opsi netralkan
+
+### Reliabilitas
+- Pre-check ruang disk untuk database + saran `lvextend` bila VG LVM masih punya ruang
+- Extension non-trusted dibuat superuser; restore SQL dijalankan sebagai user Odoo; error wajar disaring dan dicatat ke `/var/log/odoo-toolkit/`
+- `ANALYZE` setelah restore
+- Ubuntu 24.04: pasang `python3-lxml-html-clean` otomatis; cek `import odoo` dan diagnosa service yang gagal start
+- `apt_install`: retry + mirror cadangan sementara saat mirror lokal 403
+- Ekstraksi bundle ke `/var/tmp` (bukan `/tmp` yang bisa tmpfs)
+
+### Perbaikan bug
+- CLI lewat symlink `/usr/local/bin/odoo-toolkit` gagal mencari `lib/common.sh`
+- `harden` tidak lagi memasang firewall egress bila `ODOO_USER` adalah akun login (memutus SSH/tool user); paksa dengan `EGRESS_FORCE=1`
+- `restore` bundle bisa menimpa database yang salah: `DB=` di `toolkit.conf` mengalahkan nama database dari manifest/`--db` saat config dimuat ulang. Sekarang database yang sudah ditentukan tidak pernah ditimpa config
+- Variabel environment (`DB`, `STOP_ODOO`, `EGRESS_MODE`, `OUTPUT_DIR`, …) sekarang menang atas nilai di `toolkit.conf`
+- `export`: `pg_dump` gagal `Permission denied` saat folder output milik root — dump kini ditulis lewat stdout
+- `export` yang gagal kini membersihkan folder sementara dan menyalakan lagi Odoo (sebelumnya Odoo dibiarkan mati)
+
 ## 1.1.0 — Menu TUI interaktif
 
 - `odoo-toolkit` tanpa argumen di TTY membuka menu TUI (panah / j-k / angka / Enter / Q)

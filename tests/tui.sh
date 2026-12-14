@@ -184,6 +184,18 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+echo "=== Migrate wizard helpers ==="
+assert_ok "ssh target valid" tui_valid_ssh_target "root@10.0.0.20"
+assert_ok "ssh target hostname" tui_valid_ssh_target "ubuntu@odoo-baru.example.com"
+if tui_valid_ssh_target "10.0.0.20"; then r=bad; else r=ok; fi
+assert_eq "ssh target tanpa user ditolak" "ok" "$r"
+if tui_valid_ssh_target "root@host;rm -rf /"; then r=bad; else r=ok; fi
+assert_eq "ssh target injeksi ditolak" "ok" "$r"
+assert_eq "migrate args minimal" "root@h" "$(tui_migrate_args root@h 22 '' '' 0 | paste -sd' ')"
+assert_eq "migrate args lengkap" "root@h --port 2222 --identity /k --base-url https://x --cutover" \
+  "$(tui_migrate_args root@h 2222 /k https://x 1 | paste -sd' ')"
+assert_eq "menu 4 title" "Backup / Pindah" "$(tui_menu_title 4)"
+
 echo
 echo "Hasil TUI: ${PASS} pass, ${FAIL} fail"
 [[ "$FAIL" -eq 0 ]]
