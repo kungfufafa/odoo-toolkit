@@ -633,10 +633,11 @@ EXT_HTTP="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://${R_HOS
 [[ "$EXT_HTTP" =~ ^(200|303)$ ]] || \
   warn "Port 8069 di ${R_HOST} tidak bisa diakses dari server ini (firewall/reverse proxy?) — cek dari browser"
 
-# Konfigurasi yang masih menunjuk ke server lama (integrasi, webhook) — informasi saja
+# Konfigurasi yang masih menunjuk ke server lama (integrasi, webhook) — informasi saja.
+# Endpoint ".../odoo-server-disabled" adalah buatan hardening toolkit sendiri, bukan temuan.
 IP_RE="$(printf '%s\n' 127.0.0.1 $INV_HOST_IPS | sed 's/\./\\./g' | paste -sd'|')"
 HOST_RE="$(printf '%s\n' localhost "$(hostname)" | sed 's/\./\\./g' | paste -sd'|')"
-printf '%s\n' "SELECT '    ' || key || ' = ' || left(value, 70) FROM ir_config_parameter WHERE (value ~ '(^|[^0-9.])(${IP_RE})([^0-9.]|\$)' OR value ~ '(//|@)(${HOST_RE})([:/]|\$)') AND key <> 'web.base.url' ORDER BY key LIMIT 12;" | \
+printf '%s\n' "SELECT '    ' || key || ' = ' || left(value, 70) FROM ir_config_parameter WHERE (value ~ '(^|[^0-9.])(${IP_RE})([^0-9.]|\$)' OR value ~ '(//|@)(${HOST_RE})([:/]|\$)') AND key <> 'web.base.url' AND value !~ '(odoo-server-disabled|publisher-warranty-disabled)' ORDER BY key LIMIT 12;" | \
   rssh "cat > '${R_DIR}/refs.sql'" 2>/dev/null || true
 OLD_REFS="$(rsudo "cat '${R_DIR}/refs.sql' | (cd / && runuser -u postgres -- psql -d '${DB}' -Atq)" 2>/dev/null || true)"
 

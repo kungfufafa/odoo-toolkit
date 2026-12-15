@@ -81,10 +81,21 @@ suggest_db_name() {
 }
 
 # Modul terinstal di DB yang kodenya tidak ditemukan di addons_path
+# Modul yang diimpor lewat antarmuka (Odoo Studio: studio_customization, Import Module)
+# tersimpan di database dan memang tidak punya kode di disk — juga di server sumber.
+# to_jsonb dipakai karena kolom "imported" hanya ada bila base_import_module terpasang.
+_MODULE_IN_DB="(coalesce((to_jsonb(m)->>'imported')::boolean, false) OR m.name = 'studio_customization')"
+
+imported_modules() {
+  local db="$1"
+  psql_as_postgres -d "$db" -Atqc \
+    "SELECT m.name FROM ir_module_module m WHERE m.state IN ('installed','to upgrade','to install') AND ${_MODULE_IN_DB} ORDER BY m.name" 2>/dev/null || true
+}
+
 missing_modules() {
   local db="$1" addons="$2"
   psql_as_postgres -d "$db" -Atqc \
-    "SELECT name FROM ir_module_module WHERE state IN ('installed','to upgrade','to install') ORDER BY name" 2>/dev/null | \
+    "SELECT m.name FROM ir_module_module m WHERE m.state IN ('installed','to upgrade','to install') AND NOT ${_MODULE_IN_DB} ORDER BY m.name" 2>/dev/null | \
   python3 -I -c '
 import os, sys
 paths = [p.strip() for p in sys.argv[1].split(",") if p.strip()]
@@ -124,6 +135,9 @@ post_restore_report() {
   echo "  Login admin: ${admin:-?}"
   echo "  → Pastikan ini database yang dimaksud (cek nama perusahaan di atas)."
 
+  local in_db
+  in_db="$(imported_modules "$db" | paste -sd' ')"
+  [[ -n "$in_db" ]] && log "Modul Studio/impor (tersimpan di database, tanpa kode di disk — normal): ${in_db}"
   missing="$(missing_modules "$db" "$addons")"
   if [[ -n "$missing" ]]; then
     n_missing="$(wc -l <<<"$missing")"
