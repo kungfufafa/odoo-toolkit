@@ -154,3 +154,119 @@ post_restore_report() {
     log "Filestore: ${files} file (${att:-0} lampiran)"
   fi
 }
+
+# ---------------------------------------------------------------- restore dump (bundle)
+# Jumlah job paralel pg_restore: RESTORE_JOBS, atau jumlah CPU (maks 8)
+restore_jobs() {
+  local n="${RESTORE_JOBS:-}"
+  if [[ ! "$n" =~ ^[0-9]+$ ]] || (( n < 1 )); then
+    n="$(nproc 2>/dev/null || echo 2)"
+    (( n > 8 )) && n=8
+  fi
+  echo "$n"
+}
+
+_locale_norm() {
+  tr '[:upper:]' '[:lower:]' | sed 's/utf-8/utf8/'
+}
+
+locale_available() {
+  local want="$1"
+  case "$want" in
+    ""|C|POSIX|C.UTF-8|C.utf8) return 0 ;;
+  esac
+  locale -a 2>/dev/null | _locale_norm | grep -qxF "$(printf '%s' "$want" | _locale_norm)"
+}
+
+# Pastikan locale OS tersedia (dibuat bila belum ada) supaya database bisa memakai collation
+# yang sama dengan sumber — urutan sort & perbandingan teks jadi identik.
+ensure_locale() {
+  local loc="$1" esc i
+  locale_available "$loc" && return 0
+  [[ "${EUID}" -eq 0 ]] || return 1
+  command -v locale-gen >/dev/null 2>&1 || return 1
+  log "Locale '${loc}' belum ada di server ini — membuatnya (locale-gen)"
+  esc="${loc//./\\.}"
+  if [[ -f /etc/locale.gen ]] && grep -qE "^#? *${esc}( |\$)" /etc/locale.gen; then
+    sed -i -E "s/^# *(${esc}( |\$))/\\1/" /etc/locale.gen
+    locale-gen >/dev/null 2>&1 || true
+  else
+    locale-gen "$loc" >/dev/null 2>&1 || true
+  fi
+  locale_available "$loc" || return 1
+  # Postmaster yang sudah jalan belum mengenal locale baru
+  systemctl restart postgresql >/dev/null 2>&1 || true
+  for ((i = 0; i < 30; i++)); do
+    psql_as_postgres -Atqc 'SELECT 1' >/dev/null 2>&1 && break
+    sleep 1
+  done
+  return 0
+}
+
+# create_database DB
+# Encoding/collation disamakan dengan sumber (MANIFEST_DB_*); bila locale sumber tidak bisa
+# disediakan, pakai bawaan cluster dan beri peringatan jelas.
+create_database() {
+  local db="$1" enc="${MANIFEST_DB_ENCODING:-}" collate="${MANIFEST_DB_COLLATE:-}" ctype="${MANIFEST_DB_CTYPE:-}"
+  local major err
+  local -a args=(createdb -p "$(db_port)" -O "$ODOO_USER" -T template0 -E "${enc:-UTF8}")
+  local -a loc=()
+  if [[ -n "$collate" && -n "$ctype" ]] && ensure_locale "$collate" && ensure_locale "$ctype"; then
+    loc=("--lc-collate=${collate}" "--lc-ctype=${ctype}")
+    major="$(pg_server_version)"
+    major="${major%%.*}"
+    if [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 15 )); then
+      if [[ "${MANIFEST_DB_LOCPROVIDER:-c}" == "i" && -n "${MANIFEST_DB_ICULOCALE:-}" ]]; then
+        loc+=("--locale-provider=icu" "--icu-locale=${MANIFEST_DB_ICULOCALE}")
+      elif [[ "${MANIFEST_DB_LOCPROVIDER:-c}" == "c" ]]; then
+        loc+=("--locale-provider=libc")
+      fi
+    fi
+  fi
+  if ((${#loc[@]})); then
+    if err="$(as_postgres "${args[@]}" "${loc[@]}" "$db" 2>&1)"; then
+      log "Database '${db}' dibuat dengan locale sumber (${collate})"
+      return 0
+    fi
+    warn "createdb dengan locale sumber gagal: $(tail -n 1 <<<"$err")"
+  fi
+  if [[ -n "$collate" ]]; then
+    warn_box "Locale database sumber (${collate}) tidak tersedia di server ini" \
+      "Database dibuat dengan locale bawaan cluster. Data tetap utuh, tetapi urutan" \
+      "sort teks (nama, kode) bisa sedikit berbeda dari server lama."
+  fi
+  as_postgres "${args[@]}" "$db"
+}
+
+# Extension di dalam dump (format custom): baris "nama<TAB>schema"
+dump_extensions() {
+  local dump="$1"
+  as_postgres pg_restore --section=pre-data -f - "$dump" 2>/dev/null | \
+    sed -nE 's/^CREATE EXTENSION (IF NOT EXISTS )?"?([A-Za-z0-9_-]+)"? WITH SCHEMA "?([A-Za-z0-9_]+)"?;.*/\2\t\3/p'
+}
+
+# Opsi sesi untuk pg_restore. Pembuatan indeks adalah bagian terlama restore dan jauh lebih
+# cepat dengan maintenance_work_mem besar (bawaan PostgreSQL hanya 64 MB): seperempat RAM
+# dibagi rata antar job, maksimum 1 GB per job. synchronous_commit=off aman di sini karena
+# restore yang terputus memang diulang dari awal.
+restore_pgoptions() {
+  local jobs="${1:-1}" mem_kb mwm
+  mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+  [[ "$mem_kb" =~ ^[0-9]+$ ]] || mem_kb=0
+  (( jobs >= 1 )) || jobs=1
+  mwm=$(( mem_kb / 1024 / (jobs * 4) ))
+  (( mwm < 64 )) && mwm=64
+  (( mwm > 1024 )) && mwm=1024
+  echo "-c maintenance_work_mem=${mwm}MB -c synchronous_commit=off"
+}
+
+# restore_dump DB DUMP ERRLOG — pg_restore paralel; mengembalikan kode keluar pg_restore
+restore_dump() {
+  local db="$1" dump="$2" errlog="$3" jobs opts rc=0
+  jobs="$(restore_jobs)"
+  opts="$(restore_pgoptions "$jobs")"
+  log "pg_restore: ${jobs} job paralel (atur dengan RESTORE_JOBS)${opts:+, ${opts//-c /}}"
+  as_postgres env "PGOPTIONS=${opts}" pg_restore -p "$(db_port)" -d "$db" --no-owner --role="$ODOO_USER" \
+    -j "$jobs" "$dump" 2>"$errlog" || rc=$?
+  return "$rc"
+}

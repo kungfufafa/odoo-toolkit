@@ -145,9 +145,10 @@ tui_action_migrate() {
   printf '\n'
   db="$(ui_ask "Database" "${DB:-${detected}}")" || return 0
   printf '\n'
-  url="$(ui_ask "URL di server baru (kosong = http://host:8069)" "")" || return 0
+  url="$(ui_ask "URL di server baru (kosong = otomatis: domain dipertahankan)" "")" || return 0
   printf '\n'
-  if ui_ask_yesno "Cutover: matikan Odoo di server ini setelah sukses" "n"; then
+  printf 'Tanpa cutover = uji coba: server ini tetap jalan, salinan di server baru dinetralkan.\n'
+  if ui_ask_yesno "Cutover: pindah final, Odoo di server ini dimatikan setelah sukses" "n"; then
     cutover=1
   fi
   local -a args=()

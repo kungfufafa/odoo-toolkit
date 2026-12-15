@@ -7,10 +7,19 @@ source "${TOOLKIT_ROOT}/lib/common.sh"
 load_config
 need_root
 
-ODOO_DEB="${ODOO_DEB:-${1:-}}"
-[[ -n "$ODOO_DEB" ]] || die "Setup butuh ODOO_DEB=/path/to/odoo_16.deb"
+ODOO_DEB="${1:-${ODOO_DEB:-}}"
+if [[ -z "$ODOO_DEB" && -n "${PACKAGES_DIR:-}" ]]; then
+  ODOO_DEB="$(find "$PACKAGES_DIR" -maxdepth 1 -type f -name 'odoo_*.deb' 2>/dev/null | head -1 || true)"
+fi
+if [[ -z "$ODOO_DEB" ]] && ! command -v odoo >/dev/null 2>&1; then
+  die "Setup butuh ODOO_DEB=/path/to/odoo_16.deb (atau PACKAGES_DIR=/folder berisi odoo_*.deb)"
+fi
 
-"${TOOLKIT_ROOT}/commands/install-odoo.sh" "$ODOO_DEB"
+if [[ -n "$ODOO_DEB" ]]; then
+  "${TOOLKIT_ROOT}/commands/install-odoo.sh" "$ODOO_DEB"
+else
+  "${TOOLKIT_ROOT}/commands/install-odoo.sh"
+fi
 install_toolkit_to "${INSTALL_DIR}"
 TOOLKIT_ROOT="${INSTALL_DIR}"
 source "${TOOLKIT_ROOT}/lib/common.sh"

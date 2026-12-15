@@ -11,7 +11,8 @@ SCRIPTS_ROOT="${SCRIPTS_ROOT:-${TOOLKIT_ROOT}/scripts}"
 # Variabel yang diset lewat environment (mis. DB=x odoo-toolkit export) harus menang
 # atas nilai di toolkit.conf. Catat sebelum default & config diterapkan.
 _OTK_ENV_KEYS=(DB DATA_DIR OUTPUT_DIR STOP_ODOO APPLY_HARDENING EGRESS_MODE EGRESS_LAN_CIDR
-  NEW_BASE_URL INSTALL_DIR ODOO_CONF ODOO_SERVICE ODOO_USER ODOO_DEB WHITELIST_FILE)
+  NEW_BASE_URL INSTALL_DIR ODOO_CONF ODOO_SERVICE ODOO_USER ODOO_DEB WHITELIST_FILE
+  ZSTD_LEVEL DUMP_COMPRESS RESTORE_JOBS VERIFY)
 declare -A _OTK_ENV_OVERRIDES=()
 for _k in "${_OTK_ENV_KEYS[@]}"; do
   if [[ -n "${!_k+x}" ]] && declare -p "$_k" 2>/dev/null | grep -q '^declare -[a-zA-Z]*x'; then
@@ -35,6 +36,15 @@ TOOLKIT_CONF="${TOOLKIT_CONF:-/etc/odoo/toolkit.conf}"
 DRY_RUN="${DRY_RUN:-0}"
 FORCE="${FORCE:-0}"
 ASSUME_YES="${ASSUME_YES:-0}"
+# Level zstd untuk arsip filestore/addons/bundle. 3 = cepat & hemat RAM; level tinggi (mis. 19)
+# memakai ratusan MB per thread dan bisa memicu OOM di server yang RAM-nya sudah penuh.
+ZSTD_LEVEL="${ZSTD_LEVEL:-3}"
+# Kompresi pg_dump: auto (zstd bila pg_dump >= 16, selain itu gzip) | gzip | zstd | none
+DUMP_COMPRESS="${DUMP_COMPRESS:-auto}"
+# Jumlah job paralel pg_restore (kosong = otomatis dari jumlah CPU, maks 8)
+RESTORE_JOBS="${RESTORE_JOBS:-}"
+# VERIFY=0 mematikan hitung-verifikasi (jumlah baris tiap tabel + sidik jari data)
+VERIFY="${VERIFY:-1}"
 
 # shellcheck source=ui.sh
 # shellcheck disable=SC1091
@@ -84,8 +94,9 @@ warn_box() {
   printf '%s└─%s\n\n' "${OTK_YELLOW:-}" "${OTK_NC:-}" >&2
 }
 
+# OTK_ALLOW_NONROOT=1 hanya untuk test (tests/e2e-mock.sh) — di server sungguhan wajib root
 need_root() {
-  [[ "${EUID}" -eq 0 ]] || die "Jalankan sebagai root (sudo)"
+  [[ "${EUID}" -eq 0 || "${OTK_ALLOW_NONROOT:-0}" == "1" ]] || die "Jalankan sebagai root (sudo)"
 }
 
 confirm() {
@@ -213,13 +224,25 @@ detect_primary_db() {
   return 1
 }
 
+# data_dir bawaan Odoo bila tidak diset di odoo.conf: ~ODOO_USER/.local/share/Odoo selama
+# home user-nya ada (paket .deb: /var/lib/odoo/.local/share/Odoo), selain itu /var/lib/odoo.
+odoo_default_data_dir() {
+  local home
+  home="$(getent passwd "${ODOO_USER}" 2>/dev/null | cut -d: -f6)"
+  if [[ -n "$home" && -d "$home" ]]; then
+    echo "${home%/}/.local/share/Odoo"
+  else
+    echo "/var/lib/odoo"
+  fi
+}
+
 conf_data_dir() {
   local d
   d="${DATA_DIR:-}"
   [[ -n "$d" ]] && { echo "$d"; return 0; }
   d="$(conf_get data_dir || true)"
-  [[ -n "$d" ]] && { echo "$d"; return 0; }
-  echo "/var/lib/odoo"
+  [[ -n "$d" && "$d" != "False" ]] && { echo "$d"; return 0; }
+  odoo_default_data_dir
 }
 
 db_port() {
@@ -228,22 +251,68 @@ db_port() {
   [[ "$port" =~ ^[0-9]+$ ]] && echo "$port" || echo "5432"
 }
 
+# Jalankan perintah sebagai OS user postgres (peer auth, superuser database).
+# OTK_PG_DIRECT=1: jalankan langsung sebagai user saat ini (cluster milik sendiri atau
+# PGHOST/PGUSER di environment) — dipakai test/CI, tanpa su.
+as_postgres() {
+  if [[ "${OTK_PG_DIRECT:-0}" == "1" ]]; then
+    "$@"
+  else
+    su -s /bin/bash postgres -c "cd / && $(printf '%q ' "$@")"
+  fi
+}
+
 psql_as_postgres() {
-  local -a args=(-p "$(db_port)")
-  args+=("$@")
-  su -s /bin/bash postgres -c "$(printf '%q ' psql "${args[@]}")"
+  as_postgres psql -p "$(db_port)" "$@"
 }
 
+# Versi major client pg_dump/pg_restore yang terpasang (mis. 16)
+pg_client_major() {
+  local v
+  v="$(pg_dump --version 2>/dev/null | grep -oE '[0-9]+' | head -1)"
+  [[ -n "$v" ]] && echo "$v"
+}
+
+# Metode kompresi dump yang dipakai: zstd | gzip | none
+dump_compress_method() {
+  local major
+  case "${DUMP_COMPRESS:-auto}" in
+    gzip|none) echo "$DUMP_COMPRESS" ;;
+    zstd*) echo zstd ;;
+    *)
+      # zstd jauh lebih cepat dari gzip (dump = bagian downtime terbesar); butuh PostgreSQL >= 16
+      major="$(pg_client_major || true)"
+      if [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 16 )); then echo zstd; else echo gzip; fi
+      ;;
+  esac
+}
+
+# pg_dump_as_postgres DB FILE [SNAPSHOT_ID]
 pg_dump_as_postgres() {
-  local db="$1" out="$2"
+  local db="$1" out="$2" snapshot="${3:-}"
+  local -a args=(pg_dump -Fc -p "$(db_port)")
+  case "$(dump_compress_method)" in
+    zstd) args+=("--compress=zstd:3") ;;
+    none) args+=("--compress=0") ;;
+  esac
+  [[ -n "$snapshot" ]] && args+=("--snapshot=${snapshot}")
+  args+=("$db")
   # Tulis lewat stdout: user postgres tidak punya izin tulis ke folder milik root
-  su -s /bin/bash postgres -c "$(printf '%q ' pg_dump -Fc -p "$(db_port)" "$db")" > "$out"
+  as_postgres "${args[@]}" > "$out"
 }
 
+# Folder filestore database. Dicek di data_dir konfigurasi, lalu bawaan Odoo, lalu /var/lib/odoo
+# — odoo.conf paket .deb tidak menyetel data_dir sehingga filestore ada di
+# ~odoo/.local/share/Odoo, bukan /var/lib/odoo/filestore.
 detect_filestore() {
-  local db="$1" p
-  p="$(conf_data_dir)/filestore/${db}"
-  [[ -d "$p" ]] && { echo "$p"; return 0; }
+  local db="$1" d p
+  local -A seen=()
+  for d in "$(conf_data_dir)" "$(odoo_default_data_dir)" /var/lib/odoo; do
+    [[ -n "$d" && -z "${seen[$d]:-}" ]] || continue
+    seen[$d]=1
+    p="${d%/}/filestore/${db}"
+    [[ -d "$p" ]] && { echo "$p"; return 0; }
+  done
   return 1
 }
 
@@ -254,12 +323,16 @@ detect_custom_addons() {
   [[ -n "$path" ]] || return 1
   local IFS=','
   read -ra parts <<< "$path"
-  local p
+  local p real core_real
+  core_real="$(readlink -f "$core" 2>/dev/null || echo "$core")"
   for p in "${parts[@]}"; do
     p="${p#"${p%%[![:space:]]*}"}"
     p="${p%"${p##*[![:space:]]}"}"
-    [[ -z "$p" || "$p" == "$core" || ! -d "$p" ]] && continue
-    custom+=("$p")
+    [[ -z "$p" || ! -d "$p" ]] && continue
+    # Bandingkan path nyata: 'core/' atau symlink ke core bukan custom addons
+    real="$(readlink -f "$p" 2>/dev/null || echo "$p")"
+    [[ "$real" == "$core_real" ]] && continue
+    custom+=("${p%/}")
   done
   ((${#custom[@]})) || return 1
   printf '%s\n' "${custom[@]}"
@@ -295,7 +368,7 @@ odoo_service() {
 compress_path() {
   local src="$1" dest="$2"
   if command -v zstd >/dev/null 2>&1; then
-    tar -C "$(dirname "$src")" -cf - "$(basename "$src")" | zstd -T0 -19 -o "$dest"
+    tar -C "$(dirname "$src")" -cf - "$(basename "$src")" | zstd -q -T0 "-${ZSTD_LEVEL:-3}" -o "$dest"
   else
     dest="${dest%.zst}.gz"
     tar -C "$(dirname "$src")" -czf "$dest" "$(basename "$src")"
@@ -527,4 +600,49 @@ odoo_service_diagnose() {
 
 host_ip() {
   hostname -I 2>/dev/null | awk '{print $1}'
+}
+
+# RAM yang masih bisa dipakai (MB)
+mem_available_mb() {
+  awk '/^MemAvailable:/ {printf "%d\n", $2 / 1024; exit}' /proc/meminfo 2>/dev/null
+}
+
+# Durasi ramah-baca: fmt_duration 3725 -> "1 jam 2 mnt"
+fmt_duration() {
+  local s="${1:-0}"
+  if (( s >= 3600 )); then
+    printf '%d jam %d mnt\n' $(( s / 3600 )) $(( s % 3600 / 60 ))
+  elif (( s >= 60 )); then
+    printf '%d mnt %d dtk\n' $(( s / 60 )) $(( s % 60 ))
+  else
+    printf '%d dtk\n' "$s"
+  fi
+}
+
+# Berhenti bila RAM server hampir habis. Dump/rsync/kompresi di server yang memorinya sudah
+# penuh (swap habis) bisa membuat seluruh server macet — lebih aman menolak dari awal.
+memory_guard() {
+  local min="${1:-300}" avail swap_free top
+  avail="$(mem_available_mb || true)"
+  [[ "$avail" =~ ^[0-9]+$ ]] || return 0
+  (( avail >= min )) && return 0
+  swap_free="$(awk '/^SwapFree:/ {printf "%d", $2 / 1024; exit}' /proc/meminfo 2>/dev/null || echo '?')"
+  top="$(ps -eo rss,comm --sort=-rss 2>/dev/null | awk 'NR>=2 && NR<=4 {printf "%s %d MB; ", $2, $1/1024}')"
+  warn_box "RAM server ini hampir habis: ${avail} MB tersedia (swap kosong ${swap_free} MB)" \
+    "Menjalankan dump/sinkron dalam kondisi ini berisiko membuat server macet total." \
+    "Pemakai memori terbesar: ${top}" \
+    "Bebaskan memori dulu (mis. restart service yang bocor), lalu ulangi."
+  [[ "$FORCE" == "1" ]] && { warn "--force: tetap lanjut walau RAM hampir habis"; return 0; }
+  die "RAM tidak cukup aman untuk melanjutkan (butuh >= ${min} MB tersedia; --force untuk memaksa)"
+}
+
+# Tampilkan ukuran file yang sedang ditulis, tiap N detik, sampai proses induknya berhenti.
+# Pakai: progress_watch FILE "label" & ; PROG=$! ; ... ; kill "$PROG"
+progress_watch() {
+  local file="$1" label="$2" every="${3:-30}" start=$SECONDS size
+  # sleep tidak boleh memegang stdout: pipa (ssh/tee) baru tertutup setelah semua pemegangnya selesai
+  while sleep "$every" </dev/null >/dev/null 2>&1; do
+    size="$(stat -c %s "$file" 2>/dev/null || echo 0)"
+    log "  ${label}: $(human_bytes "$size") ($(fmt_duration $(( SECONDS - start ))))"
+  done
 }
