@@ -401,15 +401,60 @@ install_toolkit_to() {
   log "Toolkit terpasang di ${dest} (CLI: odoo-toolkit)"
 }
 
-install_egress_block_unit() {
-  local src="${TOOLKIT_ROOT}/scripts/odoo-egress-block.service"
-  local dest="/etc/systemd/system/odoo-egress-block.service"
-  [[ -f "$src" ]] || src="${SCRIPTS_ROOT}/odoo-egress-block.service"
-  [[ -f "$src" ]] || die "Unit template tidak ada: scripts/odoo-egress-block.service"
-  need_root
+# Folder unit systemd (OTK_SYSTEMD_DIR hanya untuk test)
+_systemd_dir() {
+  echo "${OTK_SYSTEMD_DIR:-/etc/systemd/system}"
+}
+
+# _render_unit NAMA_TEMPLATE TUJUAN — salin template scripts/ dengan nama service Odoo terisi
+_render_unit() {
+  local name="$1" dest="$2" src="${TOOLKIT_ROOT}/scripts/$1"
+  [[ -f "$src" ]] || src="${SCRIPTS_ROOT}/${name}"
+  [[ -f "$src" ]] || die "Unit template tidak ada: scripts/${name}"
+  mkdir -p "$(dirname "$dest")"
   sed "s/@ODOO_SERVICE@/${ODOO_SERVICE}/g" "$src" > "$dest"
   chmod 0644 "$dest"
+}
+
+install_egress_block_unit() {
+  local dest
+  dest="$(_systemd_dir)/odoo-egress-block.service"
+  need_root
+  _render_unit odoo-egress-block.service "$dest"
   log "Unit systemd: ${dest}"
+}
+
+# Odoo tidak boleh berjalan tanpa firewall egress:
+#   - drop-in service Odoo: Requires= unit blokir + cek tabel nft sebelum start (dimuat ulang
+#     bila hilang; bila gagal dimuat, Odoo tidak start)
+#   - penjaga tiap menit yang memuat ulang tabel bila terhapus saat Odoo berjalan
+#     (mis. seseorang menjalankan `nft flush ruleset` / service nftables)
+install_egress_guard() {
+  local dir
+  dir="$(_systemd_dir)"
+  need_root
+  _render_unit odoo-egress-require.conf "${dir}/${ODOO_SERVICE}.service.d/10-egress-block.conf"
+  _render_unit odoo-egress-guard.service "${dir}/odoo-egress-guard.service"
+  _render_unit odoo-egress-guard.timer "${dir}/odoo-egress-guard.timer"
+  log "Odoo bergantung pada firewall egress: ${dir}/${ODOO_SERVICE}.service.d/10-egress-block.conf + penjaga tiap menit"
+}
+
+# EGRESS_MODE=off: lepas ketergantungan & penjaga (aturan/unit blokir yang ada tidak disentuh)
+remove_egress_guard() {
+  local dir dropin
+  dir="$(_systemd_dir)"
+  dropin="${dir}/${ODOO_SERVICE}.service.d/10-egress-block.conf"
+  [[ -e "$dropin" || -e "${dir}/odoo-egress-guard.timer" ]] || return 0
+  need_root
+  if [[ -z "${OTK_SYSTEMD_DIR:-}" ]]; then
+    systemctl disable --now odoo-egress-guard.timer >/dev/null 2>&1 || true
+  fi
+  rm -f "$dropin" "${dir}/odoo-egress-guard.service" "${dir}/odoo-egress-guard.timer"
+  rmdir "${dir}/${ODOO_SERVICE}.service.d" 2>/dev/null || true
+  if [[ -z "${OTK_SYSTEMD_DIR:-}" ]]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+  log "Ketergantungan Odoo pada firewall egress dilepas (EGRESS_MODE=off)"
 }
 
 db_exists() {

@@ -1,0 +1,8 @@
+[Unit]
+Description=Reload Odoo egress block if its nft table is missing
+
+[Service]
+Type=oneshot
+# Hanya pesan penting yang masuk jurnal (unit ini jalan tiap menit)
+LogLevelMax=notice
+ExecStart=/bin/sh -c '/usr/sbin/nft list table inet odoo_egress >/dev/null 2>&1 || { /usr/bin/logger -t odoo-egress-guard "tabel inet odoo_egress hilang - dimuat ulang"; /usr/sbin/nft -f /etc/nftables.d/odoo-egress.nft; }'
