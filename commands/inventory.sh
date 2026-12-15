@@ -52,10 +52,10 @@ fi
 
 echo
 log "=== Ukuran & sumber daya ==="
-EST_DUMP=$(( INV_DB_BYTES / 3 ))
+EST_DUMP="$(estimate_dump_bytes)"
 OUT_FREE="$(free_bytes "$OUTPUT_DIR")"
 echo "  Perkiraan dump          : ~$(human_bytes "$EST_DUMP") (ditulis ke ${OUTPUT_DIR}, tersedia $(human_bytes "${OUT_FREE:-0}"))"
-echo "  Butuh disk di tujuan    : ~$(human_bytes $(( EST_DUMP + INV_DB_BYTES * 12 / 10 + INV_FS_BYTES + 3 * 1024 * 1024 * 1024 )))"
+echo "  Butuh disk di tujuan    : ~$(human_bytes $(( EST_DUMP + $(estimate_restore_bytes) + INV_FS_BYTES + 3 * 1024 * 1024 * 1024 ))) (database ~$(human_bytes "$(estimate_restore_bytes)") + dump + filestore + PostgreSQL/Odoo)"
 echo "  RAM tersedia di sini    : $(mem_available_mb || echo '?') MB | CPU $(nproc 2>/dev/null || echo '?')"
 OTHER_DBS="$(psql_as_postgres -Atqc "SELECT datname || ' (' || pg_size_pretty(pg_database_size(datname)) || ')' FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname NOT IN ('postgres', '${DB}') ORDER BY 1" 2>/dev/null | paste -sd, | sed 's/,/, /g' || true)"
 [[ -n "$OTHER_DBS" ]] && echo "  Database lain (TIDAK dipindah): ${OTHER_DBS}"
@@ -88,6 +88,10 @@ fi
 if grep -q '"kind": "missing"' <<<"$INV_ADDONS_JSON"; then
   note "addons_path memuat folder yang tidak ada (diabaikan): $(python3 -I -c 'import json,sys; print(", ".join(e["source_path"] for e in json.loads(sys.argv[1]) if e.get("kind") == "missing"))' "$INV_ADDONS_JSON")"
 fi
+[[ -n "${INV_OTHER_ROLES:-}" ]] && \
+  note "Role PostgreSQL lain yang bisa login: ${INV_OTHER_ROLES} — TIDAK ikut dipindah (role ada di level server); buat ulang di server baru bila dipakai aplikasi lain"
+[[ -n "${INV_DEFAULT_ACL:-}" ]] && \
+  note "Database punya default privileges khusus: ${INV_DEFAULT_ACL} — tidak diterapkan ulang saat restore"
 CONF_HOST="$(conf_get db_host || true)"
 case "${CONF_HOST:-False}" in
   False|false|""|localhost|127.0.0.1) ;;

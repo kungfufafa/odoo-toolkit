@@ -135,6 +135,16 @@ printf 'aa/1\n' > "$MT/miss-same.txt"
 printf 'aa/1\nbb/2\n' > "$MT/miss-more.txt"
 check "filestore: yang sudah hilang di sumber ditoleransi" bash -c "$LIBS; verify_filestore_compare '$MT/miss-src.txt' '$MT/miss-same.txt'"
 check "filestore: file hilang baru ditolak" bash -c "$LIBS; ! verify_filestore_compare '$MT/miss-src.txt' '$MT/miss-more.txt' 2>/dev/null"
+if command -v nft >/dev/null 2>&1; then
+  GEN="OTK_ALLOW_NONROOT=1 ODOO_USER=root TOOLKIT_CONF='$MT/none.conf' bash '${ROOT}/scripts/generate-odoo-egress-nft.sh'"
+  printf '# hanya komentar\n' > "$MT/wl-empty.conf"
+  printf '1.2.3.4\n8.8.8.0/24\n8.8.8.8\n' > "$MT/wl.conf"
+  check "egress: whitelist kosong menghasilkan aturan valid" bash -c "$GEN '$MT/wl-empty.conf' '30.30.30.39/24' '$MT/a.nft' && ! grep -q 'elements' '$MT/a.nft'"
+  check "egress: LAN dinormalisasi & tanpa tumpang tindih" bash -c "$GEN '$MT/wl-empty.conf' '30.30.30.39/24, 30.30.30.49/24, 192.168.1.7/24' '$MT/b.nft' && grep -q 'ip daddr { 10.0.0.0/8, 30.30.30.0/24, 127.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }' '$MT/b.nft'"
+  check "egress: whitelist berisi → elements tanpa duplikat" bash -c "$GEN '$MT/wl.conf' '10.0.0.5/24' '$MT/c.nft' && grep -q 'elements = { 1.2.3.4/32, 8.8.8.0/24 }' '$MT/c.nft'"
+  check "egress: mode cek tidak menulis file" bash -c "EGRESS_CHECK_ONLY=1 $GEN '$MT/wl-empty.conf' '10.0.0.5/24' '$MT/d.nft' && test ! -e '$MT/d.nft'"
+  check "egress: aturan rusak ditolak & tidak dipasang" bash -c "! OTK_ALLOW_NONROOT=1 ODOO_USER='x{' TOOLKIT_CONF='$MT/none.conf' bash '${ROOT}/scripts/generate-odoo-egress-nft.sh' '$MT/wl-empty.conf' '10.0.0.5/24' '$MT/e.nft' 2>/dev/null && test ! -e '$MT/e.nft'"
+fi
 rm -rf "$MT"
 
 echo "=== Config example valid ==="

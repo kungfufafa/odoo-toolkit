@@ -138,6 +138,30 @@ cat > "${STUB}/odoo" <<'EOF'
 echo "${OTK_MOCK_SIDE:-local} odoo $*" >> "$OTK_MOCK_CALLS"
 exit 1
 EOF
+cat > "${STUB}/df" <<'EOF'
+#!/usr/bin/env bash
+# Sisi "remote" dengan OTK_MOCK_SMALLDISK: / hanya 100 MB kosong, ada /data 900 GB
+if [[ "${OTK_MOCK_SIDE:-}" == "remote" && -n "${OTK_MOCK_SMALLDISK:-}" ]]; then
+  echo "Filesystem 1-blocks Used Available Capacity Mounted on"
+  echo "/dev/mapper/vg-root 100000000000 99900000000 100000000 99% /"
+  [[ "$*" == *-x* ]] && echo "/dev/sdb1 1000000000000 100000000000 900000000000 10% /data"
+  exit 0
+fi
+exec /usr/bin/df "$@"
+EOF
+cat > "${STUB}/vgs" <<'EOF'
+#!/usr/bin/env bash
+[[ "${OTK_MOCK_SIDE:-}" == "remote" && -n "${OTK_MOCK_SMALLDISK:-}" ]] || exit 1
+echo "  85899345920"
+EOF
+cat > "${STUB}/findmnt" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${OTK_MOCK_SIDE:-}" == "remote" && -n "${OTK_MOCK_SMALLDISK:-}" ]]; then
+  echo "/dev/mapper/vg-root"
+  exit 0
+fi
+exec /usr/bin/findmnt "$@"
+EOF
 for name in chown apt-get; do printf '#!/usr/bin/env bash\nexit 0\n' > "${STUB}/${name}"; done
 for name in apt-mark nft; do printf '#!/usr/bin/env bash\nexit 1\n' > "${STUB}/${name}"; done
 chmod +x "${STUB}"/*
@@ -212,6 +236,16 @@ check "dry-run: URL ber-IP sumber diganti ke host tujuan" grep -q "→  http://l
 check "dry-run: tidak membuat apa pun di tujuan" test ! -e "${REMOTE}/home/odoo-toolkit-migrate"
 check "dry-run: tidak membuat dump" bash -c "! ls '${T}/src/backups'/migrate-* 2>/dev/null | grep -q ."
 
+echo "=== migrate --dry-run: disk tujuan kurang ==="
+OUT="${T}/smalldisk.log"
+if OTK_MOCK_SMALLDISK=1 migrate --dry-run > "$OUT" 2>&1; then bad "disk tujuan kurang ditolak"; else ok "disk tujuan kurang ditolak"; fi
+check "pesan disk tujuan + rincian kebutuhan" bash -c "grep -q 'Disk server tujuan tidak cukup' '$OUT' && grep -q 'Rincian: database' '$OUT'"
+check "petunjuk LVM belum dialokasikan + perintah lvextend" bash -c "grep -q '80.0 GB yang belum dialokasikan' '$OUT' && grep -q 'lvextend -r -l +100%FREE /dev/mapper/vg-root' '$OUT'"
+check "mount lain yang lebih lega disebut" grep -q 'Mount lain di tujuan: /data punya' "$OUT"
+check "disk kurang: tidak ada yang dibuat di tujuan" test ! -e "${REMOTE}/home/odoo-toolkit-migrate"
+OUT="${T}/smalldisk-force.log"
+if OTK_MOCK_SMALLDISK=1 migrate --dry-run --force > "$OUT" 2>&1; then ok "--force melewati cek disk (dry-run)"; else bad "--force melewati cek disk (dry-run)"; fi
+
 # ---------------------------------------------------------------- 2. mode salin
 echo "=== migrate (mode salin / uji coba) ==="
 OUT="${T}/copy.log"
@@ -274,10 +308,42 @@ OUT="${T}/corrupt.log"
 if OTK_MOCK_CORRUPT=1 migrate --cutover > "$OUT" 2>&1; then bad "migrate menolak data yang tidak cocok"; else ok "migrate menolak data yang tidak cocok"; fi
 check "perbedaan ditampilkan" grep -q 't:res_partner' "$OUT"
 [[ -n "${OTK_TEST_DEBUG:-}" ]] && sed -n '/Restore + verifikasi/,$p' "$OUT"
-check "pesan gagal jelas" grep -q 'Restore / verifikasi di tujuan gagal' "$OUT"
+check "pesan gagal jelas" bash -c "grep -q 'TIDAK sama dengan sumber' '$OUT' && grep -q 'Proses di server tujuan gagal' '$OUT'"
 check "rollback: Odoo sumber dinyalakan lagi" grep -q '^local systemctl start odoo' "$CALLS"
 check "rollback: Odoo sumber tidak dinonaktifkan" bash -c "! grep -q '^local systemctl disable' '$CALLS'"
 check "Odoo tujuan TIDAK dinyalakan dengan data salah" bash -c "! grep -q '^remote systemctl restart' '$CALLS'"
+
+# ---------------------------------------------------------------- 4b. terminal terputus di tengah jalan
+echo "=== migrate tetap jalan walau terminal terputus ==="
+if command -v script >/dev/null 2>&1; then
+  export OTK_LOG_DIR="${T}/src/log"
+  TTY_OUT="${T}/hup.out"
+  MLOG=""
+  # jalankan di pseudo-terminal, lalu "putuskan" terminalnya saat migrasi sedang berjalan
+  script -qfc "bash '${ROOT}/bin/odoo-toolkit' migrate mock@localhost --yes" /dev/null > "$TTY_OUT" 2>&1 &
+  SCRIPT_PID=$!
+  for _ in $(seq 1 300); do
+    MLOG="$(ls "${OTK_LOG_DIR}"/migrate-mockdb-*.log 2>/dev/null | tail -n 1 || true)"
+    if [[ -n "$MLOG" ]] && grep -q '=== 4/7' "$MLOG" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  kill -KILL "$SCRIPT_PID" 2>/dev/null || true
+  wait "$SCRIPT_PID" 2>/dev/null || true
+  CUT_AT="$(grep -c '' "$MLOG" 2>/dev/null || echo 0)"
+  for _ in $(seq 1 300); do
+    if grep -q 'MIGRASI SELESAI\|ERROR:' "$MLOG" 2>/dev/null; then break; fi
+    sleep 0.2
+  done
+  check "log migrate dibuat" test -s "$MLOG"
+  check "terminal diberi tahu lokasi log" grep -q 'Proses dilepas dari terminal' "$TTY_OUT"
+  check "terminal menampilkan isi log selagi tersambung" grep -q '=== 2/7' "$TTY_OUT"
+  check "migrate selesai walau terminal diputus di tengah jalan" grep -q 'MIGRASI SELESAI' "$MLOG"
+  check "proses masih menulis log setelah terminal putus" test "$(grep -c '' "$MLOG")" -gt "$CUT_AT"
+  check "verifikasi tetap dijalankan" grep -q 'Verifikasi data COCOK' "$MLOG"
+  unset OTK_LOG_DIR
+else
+  echo "  SKIP: perintah 'script' tidak ada"
+fi
 
 # ---------------------------------------------------------------- 5. export → restore bundle arsip
 echo "=== export (.tar.zst) → restore di tujuan ==="

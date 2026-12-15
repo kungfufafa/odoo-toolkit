@@ -177,6 +177,59 @@ rsync_to() {
   rsync -e "$RSYNC_RSH" "${args[@]}" "${TARGET}:${dest}"
 }
 
+# remote_disk_hints BUTUH TERSEDIA — baris petunjuk bila disk tujuan kurang: ruang LVM yang
+# belum dialokasikan (kasus umum installer Ubuntu) dan mount lain yang lebih lega.
+remote_disk_hints() {
+  local need="$1" free="$2" info lv vgfree mnt mfree
+  info="$(rsudo 'set +e
+P=/var/lib; [ -d /var/lib/postgresql ] && P=/var/lib/postgresql
+echo "LV=$(findmnt -no SOURCE -T "$P" 2>/dev/null)"
+command -v vgs >/dev/null 2>&1 && echo "VGFREE=$(vgs --noheadings --units b --nosuffix -o vg_free 2>/dev/null | awk "{s += \$1} END {printf \"%d\", s}")"
+M="$(df -P "$P" | awk "NR==2 {print \$6}")"
+df -PB1 -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | awk -v m="$M" "NR > 1 && \$6 != m && \$6 !~ /^\/(boot|snap|run)/ {print \"MOUNT=\" \$6 \" \" \$4}"' 2>/dev/null || true)"
+  lv="$(sed -n 's/^LV=//p' <<<"$info" | head -1)"
+  vgfree="$(sed -n 's/^VGFREE=//p' <<<"$info" | head -1)"
+  if [[ "$vgfree" =~ ^[0-9]+$ ]] && (( vgfree > 1073741824 )); then
+    if (( free + vgfree >= need )); then
+      echo "LVM di tujuan masih punya $(human_bytes "$vgfree") yang belum dialokasikan — cukup bila diperbesar:"
+    else
+      echo "LVM di tujuan punya $(human_bytes "$vgfree") belum dialokasikan (setelah diperbesar masih kurang ~$(human_bytes $(( need - free - vgfree )))):"
+    fi
+    echo "  di server tujuan:  sudo lvextend -r -l +100%FREE ${lv:-/dev/VG/LV}"
+  fi
+  while read -r mnt mfree; do
+    [[ "$mfree" =~ ^[0-9]+$ ]] || continue
+    (( mfree > free )) || continue
+    echo "Mount lain di tujuan: ${mnt} punya $(human_bytes "$mfree") kosong (PostgreSQL dipasang di ${R_MNT})"
+  done < <(sed -n 's/^MOUNT=//p' <<<"$info")
+  return 0
+}
+
+# ---------------------------------------------------------------- lepas dari terminal
+# Migrasi bisa berjalan berjam-jam dan tidak boleh mati hanya karena koneksi terminal/SSH
+# operator terputus. Setelah semua input interaktif selesai (password, konfirmasi), keluaran
+# dialihkan ke file log dan SIGHUP diabaikan; terminal hanya menampilkan `tail -f` log itu
+# (penampil boleh mati bersama terminal). Ctrl-C tetap membatalkan selama terminal masih ada.
+# OTK_DETACH=0 mematikan perilaku ini, OTK_DETACH=1 memaksanya.
+TAIL_PID=""
+MIG_LOG=""
+detach_from_terminal() {
+  local dir="${OTK_LOG_DIR:-/var/log/odoo-toolkit}" file
+  file="${dir}/migrate-${DB}-$(date +%Y%m%d-%H%M%S).log"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  : > "$file" 2>/dev/null || return 0
+  chmod 600 "$file"
+  chgrp adm "$file" 2>/dev/null && chmod 640 "$file"
+  MIG_LOG="$file"
+  log "Proses dilepas dari terminal: tetap jalan walau koneksi ini terputus (Ctrl-C membatalkan)."
+  log "Log: ${MIG_LOG} — pantau ulang kapan saja: sudo tail -f ${MIG_LOG}"
+  tail -n +1 -f --pid=$$ "$MIG_LOG" 2>/dev/null &
+  TAIL_PID=$!
+  trap '' HUP
+  exec >>"$MIG_LOG" 2>&1 </dev/null
+  RSYNC_PROGRESS=()
+}
+
 # ---------------------------------------------------------------- cleanup / rollback
 MIG_DIR=""
 SOURCE_STOPPED=0
@@ -193,6 +246,10 @@ cleanup() {
   if [[ "$SUCCESS" != "1" && -n "$MIG_DIR" && -d "$MIG_DIR" ]]; then
     warn "File sementara migrasi masih ada di ${MIG_DIR} — hapus bila tidak diperlukan"
   fi
+  if [[ -n "$TAIL_PID" ]]; then
+    sleep 1.5   # beri waktu penampil log mencetak baris terakhir
+    kill "$TAIL_PID" 2>/dev/null || true
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
@@ -203,6 +260,10 @@ source_inventory "$DB"
 log "Sumber : $(hostname) ($(host_ip))"
 print_inventory
 filestore_guard
+[[ -n "${INV_OTHER_ROLES:-}" ]] && \
+  warn "Role PostgreSQL lain di server ini (${INV_OTHER_ROLES}) TIDAK ikut dipindah — buat ulang di tujuan bila dipakai aplikasi lain"
+[[ -n "${INV_DEFAULT_ACL:-}" ]] && \
+  warn "Database punya default privileges khusus (${INV_DEFAULT_ACL}) — tidak diterapkan ulang saat restore"
 
 memory_guard 300
 
@@ -230,9 +291,11 @@ log "Akses root di tujuan: ${R_SUDO_MODE}"
 R_INFO="$(rssh 'set +e
 . /etc/os-release 2>/dev/null; echo "OS=${ID:-?}"; echo "OSVER=${VERSION_ID:-?}"
 echo "HOME=$HOME"
-echo "FREE=$(df -PB1 / | awk "NR==2 {print \$4}")"
+P=/var/lib; [ -d /var/lib/postgresql ] && P=/var/lib/postgresql
+echo "FREE=$(df -PB1 "$P" | awk "NR==2 {print \$4}")"
+echo "MNTDATA=$(df -P "$P" | awk "NR==2 {print \$6}")"
 echo "FREEHOME=$(df -PB1 "$HOME" | awk "NR==2 {print \$4}")"
-echo "DEVROOT=$(df -P / | awk "NR==2 {print \$1}")"
+echo "DEVROOT=$(df -P "$P" | awk "NR==2 {print \$1}")"
 echo "DEVHOME=$(df -P "$HOME" | awk "NR==2 {print \$1}")"
 echo "ODOO=$(dpkg-query -W -f="\${Version}" odoo 2>/dev/null)"
 echo "RSYNC=$(command -v rsync >/dev/null && echo 1 || echo 0)"
@@ -246,9 +309,10 @@ rinfo() { sed -n "s/^$1=//p" <<<"$R_INFO" | head -1; }
 R_OS="$(rinfo OS)"; R_OSVER="$(rinfo OSVER)"; R_HOME="$(rinfo HOME)"
 R_FREE="$(rinfo FREE)"; R_FREEHOME="$(rinfo FREEHOME)"; R_ODOO="$(rinfo ODOO)"; R_RSYNC="$(rinfo RSYNC)"
 R_ARCH="$(rinfo ARCH)"; R_PG="$(rinfo PG)"; R_PGCAND="$(rinfo PGCAND)"; R_WK="$(rinfo WK)"
-R_CPU="$(rinfo CPU)"; R_MEM="$(rinfo MEM)"
+R_CPU="$(rinfo CPU)"; R_MEM="$(rinfo MEM)"; R_MNT="$(rinfo MNTDATA)"
+R_MNT="${R_MNT:-/}"
 [[ -n "$R_HOME" ]] || die "Tidak bisa membaca informasi server tujuan"
-log "Tujuan: ${R_OS} ${R_OSVER} (${R_ARCH:-?}) | ${R_CPU:-?} CPU, ${R_MEM:-?} MB RAM | disk kosong $(human_bytes "${R_FREE:-0}")"
+log "Tujuan: ${R_OS} ${R_OSVER} (${R_ARCH:-?}) | ${R_CPU:-?} CPU, ${R_MEM:-?} MB RAM | disk kosong $(human_bytes "${R_FREE:-0}") di ${R_MNT}"
 log "        Odoo: ${R_ODOO:-belum ada} | PostgreSQL: ${R_PG:-belum ada${R_PGCAND:+ (akan dipasang: ${R_PGCAND})}} | wkhtmltopdf: $([[ "$R_WK" == 1 ]] && echo ada || echo 'belum ada')"
 [[ "$R_OS" == "ubuntu" || "$R_OS" == "debian" ]] || warn "OS tujuan ${R_OS} belum diuji (didukung: Ubuntu 22.04/24.04)"
 
@@ -304,34 +368,80 @@ if ((${#PKG_PARTS[@]})); then
   PKG_PLAN="${PKG_PLAN% + }"
 fi
 
-# Ruang disk. Dump terkompresi ~1/3 ukuran database di disk (indeks tidak ikut dump).
+# Ruang disk. Dump terkompresi diperkirakan dari data tabel saja (indeks tidak ikut dump).
 CONSUME=1
 [[ "$KEEP_REMOTE" == "1" ]] && CONSUME=0
-EST_DUMP=$(( INV_DB_BYTES / 3 ))
+EST_DUMP="$(estimate_dump_bytes)"
 PKG_DIR="${OUTPUT_DIR}/packages"
 NEED_LOCAL=$(( EST_DUMP + 200 * 1024 * 1024 ))
 if [[ "$NEED_ODOO_DEB" == 1 && ! -f "${PKG_DIR}/odoo_${LOCAL_ODOO}_all.deb" ]]; then
   NEED_LOCAL=$(( NEED_LOCAL + $(repack_space_needed odoo) ))
 fi
 ensure_space "$OUTPUT_DIR" "$NEED_LOCAL" "dump database + paket (server ini)"
-NEED_REMOTE=$(( EST_DUMP + INV_DB_BYTES * 12 / 10 + INV_FS_BYTES * (2 - CONSUME) + 3 * 1024 * 1024 * 1024 ))
-if [[ "${R_FREE:-0}" =~ ^[0-9]+$ ]] && (( R_FREE < NEED_REMOTE )); then
-  warn_box "Disk tujuan kemungkinan tidak cukup" \
-    "Butuh ~$(human_bytes "$NEED_REMOTE"), tersedia $(human_bytes "$R_FREE") di ${R_HOST}:/" \
-    "Perbesar disk tujuan (mis. lvextend) atau lanjut dengan --force."
-  [[ "$FORCE" == "1" ]] || die "Ruang disk tujuan kurang"
+# Tujuan: database hasil restore (+10% untuk file sementara pembuatan indeks), dump, filestore,
+# dan ~3 GB untuk PostgreSQL + Odoo. Bila home user SSH (tempat file kiriman) berada di disk
+# lain dari PostgreSQL, keduanya dihitung terpisah.
+NEED_DB="$(estimate_restore_bytes)"
+NEED_SYS=$(( 3 * 1024 * 1024 * 1024 ))
+[[ -n "$R_ODOO" ]] && NEED_SYS=$(( 512 * 1024 * 1024 ))   # PostgreSQL + Odoo sudah terpasang di tujuan
+SAME_DEV=1
+[[ "$(rinfo DEVROOT)" == "$(rinfo DEVHOME)" ]] || SAME_DEV=0
+if [[ "$SAME_DEV" == 1 ]]; then
+  NEED_REMOTE=$(( EST_DUMP + NEED_DB + INV_FS_BYTES * (2 - CONSUME) + NEED_SYS ))
+else
+  NEED_REMOTE=$(( EST_DUMP + NEED_DB + INV_FS_BYTES + NEED_SYS ))
 fi
-if [[ "$(rinfo DEVROOT)" != "$(rinfo DEVHOME)" && "${R_FREEHOME:-0}" =~ ^[0-9]+$ ]] && \
-   (( R_FREEHOME < EST_DUMP + INV_FS_BYTES + 1024 * 1024 * 1024 )); then
+
+# Yang sudah ada di tujuan dan akan ditimpa: database & filestore lama (dihapus sebelum restore)
+# serta dump sisa percobaan sebelumnya. Ruangnya bebas lagi, jadi ikut dihitung sebagai tersedia.
+R_REUSE="$(rsudo 'set +e
+DB='"$DB"'
+STAGE='"${R_HOME%/}/odoo-toolkit-migrate"'
+if command -v psql >/dev/null 2>&1; then
+  echo "DBSIZE=$(cd / && runuser -u postgres -- psql -Atqc "SELECT pg_database_size(datname) FROM pg_database WHERE datname = \$q\$$DB\$q\$" 2>/dev/null)"
+fi
+TK="${INSTALL_DIR:-/opt/odoo-toolkit}"
+if [ -f "$TK/lib/common.sh" ]; then
+  FS="$(bash -c "source \"$TK/lib/common.sh\"; load_config; echo \"\$(conf_data_dir)/filestore/$DB\"" 2>/dev/null)"
+  [ -n "$FS" ] && [ -d "$FS" ] && echo "FSOLD=$(du -sb "$FS" 2>/dev/null | cut -f1)"
+fi
+[ -f "$STAGE/bundle/database.dump" ] && echo "STALE=$(stat -c %s "$STAGE/bundle/database.dump" 2>/dev/null)"
+true' 2>/dev/null || true)"
+rreuse() {
+  local v
+  v="$(sed -n "s/^$1=//p" <<<"$R_REUSE" | head -1 | tr -d '[:space:]')"
+  [[ "$v" =~ ^[0-9]+$ ]] && echo "$v" || echo ""
+}
+R_DB_BYTES="$(rreuse DBSIZE)"
+R_DB_EXISTS=0
+[[ -n "$R_DB_BYTES" ]] && R_DB_EXISTS=1
+R_FS_OLD="$(rreuse FSOLD)"
+R_STALE="$(rreuse STALE)"
+R_RECLAIM=$(( ${R_DB_BYTES:-0} + ${R_FS_OLD:-0} + ${R_STALE:-0} ))
+if [[ "$R_DB_EXISTS" == "1" ]]; then
+  warn "Database '${DB}' SUDAH ADA di ${R_HOST} ($(human_bytes "$R_DB_BYTES")) dan akan ditimpa"
+fi
+
+if [[ "${R_FREE:-0}" =~ ^[0-9]+$ ]]; then
+  R_FREE_EFF=$(( R_FREE + R_RECLAIM ))
+  if (( R_RECLAIM > 0 )); then
+    log "Ruang tujuan: $(human_bytes "$R_FREE") kosong + $(human_bytes "$R_RECLAIM") yang bebas lagi saat data lama di tujuan ditimpa"
+  fi
+  if (( R_FREE_EFF < NEED_REMOTE )); then
+    mapfile -t DISK_HINTS < <(remote_disk_hints "$NEED_REMOTE" "$R_FREE_EFF")
+    warn_box "Disk server tujuan tidak cukup" \
+      "Butuh ~$(human_bytes "$NEED_REMOTE") di ${R_HOST}:${R_MNT}, tersedia $(human_bytes "$R_FREE_EFF") (kurang ~$(human_bytes $(( NEED_REMOTE - R_FREE_EFF ))))" \
+      "Rincian: database ~$(human_bytes "$NEED_DB") + dump ~$(human_bytes "$EST_DUMP") + filestore $(human_bytes "$INV_FS_BYTES") + PostgreSQL/Odoo ~$(human_bytes "$NEED_SYS")" \
+      "${DISK_HINTS[@]}" \
+      "Perbesar disk tujuan lalu ulangi (--force untuk memaksa; restore bisa gagal di tengah)."
+    [[ "$FORCE" == "1" ]] || die "Ruang disk tujuan kurang"
+  fi
+fi
+if [[ "$SAME_DEV" == 0 && "${R_FREEHOME:-0}" =~ ^[0-9]+$ ]] && \
+   (( R_FREEHOME + ${R_STALE:-0} < EST_DUMP + INV_FS_BYTES + 1024 * 1024 * 1024 )); then
   warn_box "Disk home user ${R_USER} di tujuan kemungkinan tidak cukup" \
     "File kiriman ditaruh di ${R_HOME}/odoo-toolkit-migrate: butuh ~$(human_bytes $(( EST_DUMP + INV_FS_BYTES ))), tersedia $(human_bytes "$R_FREEHOME")"
   [[ "$FORCE" == "1" ]] || die "Ruang disk home tujuan kurang"
-fi
-
-# Database tujuan sudah ada?
-R_DB_EXISTS="$(rsudo "command -v psql >/dev/null && cd / && runuser -u postgres -- psql -Atqc \"SELECT 1 FROM pg_database WHERE datname='${DB}'\" || true" 2>/dev/null | tr -d '[:space:]')"
-if [[ "$R_DB_EXISTS" == "1" ]]; then
-  warn "Database '${DB}' SUDAH ADA di ${R_HOST} dan akan ditimpa"
 fi
 
 # URL: domain dipertahankan (tinggal arahkan DNS); URL ber-IP/hostname server ini diganti
@@ -400,6 +510,9 @@ if [[ "$R_DB_EXISTS" == "1" ]]; then
 else
   confirm "Lanjut migrasi ke ${TARGET}?"
 fi
+if [[ "${OTK_DETACH:-auto}" == "1" ]] || [[ "${OTK_DETACH:-auto}" == "auto" && -t 1 ]]; then
+  detach_from_terminal
+fi
 T_START=$SECONDS
 
 # ---------------------------------------------------------------- 2. paket
@@ -417,7 +530,7 @@ fi
 step "3/${STEPS} Siapkan server tujuan (toolkit$([[ "$NEED_SETUP" == 1 ]] && echo " + PostgreSQL + Odoo + wkhtmltopdf"))"
 R_DIR="${R_HOME%/}/odoo-toolkit-migrate"
 R_BUNDLE="${R_DIR}/bundle"
-rssh "mkdir -p '${R_DIR}/toolkit' '${R_DIR}/packages' '${R_BUNDLE}/filestore' '${R_BUNDLE}/custom-addons' && chmod 700 '${R_DIR}'"
+rssh "mkdir -p '${R_DIR}/toolkit' '${R_DIR}/packages' '${R_BUNDLE}/filestore' '${R_BUNDLE}/custom-addons' && chmod 700 '${R_DIR}' && rm -f '${R_BUNDLE}/database.dump'"
 if [[ "$R_RSYNC" != "1" ]]; then
   log "rsync belum ada di tujuan — memasang..."
   rsudo "export DEBIAN_FRONTEND=noninteractive; apt-get install -y -qq rsync >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq rsync)" >/dev/null 2>&1 || true
@@ -436,6 +549,13 @@ if [[ "$NEED_SETUP" == 1 ]]; then
     rsync_to -a --partial "${RSYNC_PROGRESS[@]}" "${PKG_FILES[@]}" "${R_DIR}/packages/"
   fi
   rsudo "OTK_NO_TUI=1 PACKAGES_DIR='${R_DIR}/packages' WKHTMLTOPDF_APT=${WK_APT} \"\${INSTALL_DIR:-/opt/odoo-toolkit}/bin/odoo-toolkit\" --yes setup"
+fi
+
+# Firewall egress divalidasi SEKARANG di server tujuan — sebelum ada downtime — supaya aturan
+# yang tidak valid tidak baru ketahuan di akhir restore.
+if [[ -z "$EGRESS_ENV" && "${APPLY_HARDENING:-1}" == "1" ]]; then
+  rsudo "EGRESS_CHECK_ONLY=1 bash \"\${INSTALL_DIR:-/opt/odoo-toolkit}/scripts/generate-odoo-egress-nft.sh\"" || \
+    die "Aturan firewall egress tidak valid di server tujuan (lihat pesan di atas). Perbaiki whitelist egress di tujuan, atau jalankan ulang dengan EGRESS_MODE=off."
 fi
 
 # ---------------------------------------------------------------- 4. pra-sinkron
@@ -489,7 +609,7 @@ log "Transfer OK (checksum cocok) dalam $(fmt_duration "$T_SYNC")"
 step "6/${STEPS} Restore + verifikasi di server tujuan"
 T0=$SECONDS
 rsudo "OTK_NO_TUI=1 NEW_BASE_URL='${NEW_URL}' NEUTRALIZE='${NEUTRALIZE}' BUNDLE_CONSUME='${CONSUME}' RESTORE_JOBS='${R_JOBS}' VERIFY='${VERIFY:-1}' FORCE='${FORCE}' EGRESS_EXTRA_CIDR='${INV_LAN_CIDR}' ${EGRESS_ENV} \"\${INSTALL_DIR:-/opt/odoo-toolkit}/bin/odoo-toolkit\" --yes restore '${R_BUNDLE}' --db '${DB}'" || \
-  die "Restore / verifikasi di tujuan gagal. Server ini tidak diubah$([[ "$CUTOVER" == 1 ]] && echo ' (Odoo dinyalakan lagi)')."
+  die "Proses di server tujuan gagal — lihat pesan di atas untuk tahap yang gagal. Server ini tidak diubah$([[ "$CUTOVER" == 1 ]] && echo ' (Odoo dinyalakan lagi)')."
 T_RESTORE=$(( SECONDS - T0 ))
 
 # ---------------------------------------------------------------- 7. cek akhir

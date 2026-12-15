@@ -57,6 +57,9 @@ source_inventory() {
   INV_DB="$db"
   INV_DB_BYTES="$(db_size "$db")"
   [[ "$INV_DB_BYTES" =~ ^[0-9]+$ ]] || INV_DB_BYTES=0
+  # Data tabel (heap + TOAST) tanpa indeks — indeks tidak ikut ke dump, dibangun ulang saat restore
+  INV_TABLE_BYTES="$(_inv_sql "$db" "SELECT coalesce(sum(pg_table_size(c.oid)), 0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema')")"
+  [[ "$INV_TABLE_BYTES" =~ ^[0-9]+$ ]] || INV_TABLE_BYTES=0
   INV_PG_VERSION="$(psql_as_postgres -Atqc "SHOW server_version" 2>/dev/null | awk '{print $1}')"
   INV_PG_MAJOR="${INV_PG_VERSION%%.*}"
   row="$(psql_as_postgres -At -F '|' -qc "SELECT pg_encoding_to_char(d.encoding), d.datcollate, d.datctype, coalesce(to_jsonb(d)->>'datlocprovider', 'c'), coalesce(to_jsonb(d)->>'daticulocale', to_jsonb(d)->>'datlocale', '') FROM pg_database d WHERE d.datname = '${db}'" 2>/dev/null || true)"
@@ -82,6 +85,9 @@ source_inventory() {
   INV_COMPANIES="$(_inv_sql "$db" "SELECT string_agg(name, ', ' ORDER BY id) FROM (SELECT id, name FROM res_company ORDER BY id LIMIT 5) c")"
   INV_BASE_URL="$(_inv_sql "$db" "SELECT value FROM ir_config_parameter WHERE key = 'web.base.url'")"
   INV_ADDONS_JSON="$(addons_path_json 2>/dev/null || echo '[]')"
+  # Role ada di level server PostgreSQL, bukan di dalam database — tidak ikut pg_dump
+  INV_OTHER_ROLES="$(psql_as_postgres -Atqc "SELECT string_agg(rolname, ', ' ORDER BY rolname) FROM pg_roles WHERE rolcanlogin AND rolname NOT IN ('postgres', '${ODOO_USER}') AND rolname !~ '^pg_'" 2>/dev/null || true)"
+  INV_DEFAULT_ACL="$(_inv_sql "$db" "SELECT string_agg(pg_get_userbyid(defaclrole) || ' → ' || defaclacl::text, '; ') FROM pg_default_acl")"
   INV_WKHTML_PROVIDER="$(wkhtmltopdf_provider || true)"
   INV_WKHTML_VERSION="$(wkhtmltopdf_version || true)"
   INV_EGRESS_ACTIVE=0
@@ -91,11 +97,29 @@ source_inventory() {
   INV_OS="$(. /etc/os-release 2>/dev/null && echo "${ID:-?} ${VERSION_ID:-?}")"
   INV_HOST_IPS="$(hostname -I 2>/dev/null | xargs || true)"
   INV_DUMP_COMPRESS="$(dump_compress_method)"
+  export INV_TABLE_BYTES INV_OTHER_ROLES INV_DEFAULT_ACL
   export INV_DB INV_DB_BYTES INV_PG_VERSION INV_PG_MAJOR INV_DB_ENCODING INV_DB_COLLATE INV_DB_CTYPE \
     INV_DB_LOCPROVIDER INV_DB_ICULOCALE INV_ODOO_VERSION INV_ODOO_HOLD INV_FILESTORE INV_FS_FILES \
     INV_FS_BYTES INV_DATA_DIR INV_ATT_FILES INV_ATT_DB INV_USERS INV_MODULES INV_COMPANIES INV_BASE_URL \
     INV_ADDONS_JSON INV_WKHTML_PROVIDER INV_WKHTML_VERSION INV_EGRESS_ACTIVE INV_LAN_CIDR INV_PYTHON \
     INV_OS INV_HOST_IPS INV_DUMP_COMPRESS
+}
+
+# Perkiraan ukuran dump terkompresi: 25% dari data tabel (indeks tidak ikut dump; pada database
+# Odoo nyata dump zstd teramati ~10% dari data tabel, jadi ini masih longgar). Bila ukuran data
+# tabel tidak terbaca, pakai sepertiga ukuran database di disk.
+estimate_dump_bytes() {
+  if (( ${INV_TABLE_BYTES:-0} > 0 )); then
+    echo $(( INV_TABLE_BYTES / 4 ))
+  else
+    echo $(( ${INV_DB_BYTES:-0} / 3 ))
+  fi
+}
+
+# Ruang untuk database hasil restore: ukuran di sumber + 10% (file sementara pembuatan indeks).
+# Hasil restore biasanya lebih kecil dari sumber karena tanpa bloat.
+estimate_restore_bytes() {
+  echo $(( ${INV_DB_BYTES:-0} * 11 / 10 ))
 }
 
 # Berhenti bila database punya lampiran berbasis file tetapi filestore-nya tidak ketemu/kosong.
@@ -279,6 +303,9 @@ bundle_dump_db() {
 print_inventory() {
   local key path mods
   echo "  Database      : ${INV_DB} — $(human_bytes "${INV_DB_BYTES:-0}") | PostgreSQL ${INV_PG_VERSION:-?} | ${INV_DB_ENCODING:-?} ${INV_DB_COLLATE:-?}"
+  if (( ${INV_TABLE_BYTES:-0} > 0 && ${INV_DB_BYTES:-0} > INV_TABLE_BYTES )); then
+    echo "                  data tabel $(human_bytes "$INV_TABLE_BYTES") + indeks ~$(human_bytes $(( INV_DB_BYTES - INV_TABLE_BYTES )))"
+  fi
   echo "  Isi           : ${INV_MODULES:-?} modul terinstal, ${INV_USERS:-?} user aktif — ${INV_COMPANIES:-?}"
   echo "  Odoo          : ${INV_ODOO_VERSION}$([[ "${INV_ODOO_HOLD}" == 1 ]] && echo ' (hold)') | Python ${INV_PYTHON:-?} | ${INV_OS:-?}"
   if [[ -n "${INV_FILESTORE}" ]]; then

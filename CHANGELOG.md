@@ -38,10 +38,24 @@
   default kini level 3 (`ZSTD_LEVEL`), pembungkus bundle level 1
 - `core/` dengan garis miring akhir atau symlink tidak lagi dianggap custom addons (1,4 GB ikut ter-bundle)
 
+- **Firewall egress gagal dipasang bila whitelist kosong** (bawaan): generator menulis `elements = { }`
+  yang ditolak `nft`. Aturan kini valid untuk whitelist kosong, jaringan LAN dinormalkan (tanpa
+  tumpang tindih), divalidasi `nft -c` sebelum dipasang, dan tidak lagi memakai `destroy table`
+  (tidak ada di nft lama)
+
 ### Reliabilitas
+- `migrate` tetap berjalan walau koneksi terminal/SSH operator terputus: setelah password dan
+  konfirmasi, proses dilepas dari terminal dan menulis ke `/var/log/odoo-toolkit/migrate-DB-*.log`
+- Aturan egress divalidasi di server tujuan sebelum pra-sinkron (sebelum ada downtime). Bila hardening
+  gagal setelah restore, Odoo tujuan dihentikan dan pesannya menyebut bahwa data sudah ter-restore
+- `pg_restore` memakai `maintenance_work_mem` besar (seperempat RAM dibagi antar job) agar indeks cepat
+- `inventory`/`migrate` menampilkan role PostgreSQL lain dan default privileges yang tidak ikut pindah
 - `export`/`migrate` berhenti di awal bila RAM tersedia < 300 MB (server bisa macet total)
 - PostgreSQL tujuan yang lebih lama dari sumber ditolak sejak pre-check
 - Estimasi ruang disk memperhitungkan staging + bundle; progres ukuran dump tiap menit
+- Perkiraan dump dihitung dari data tabel saja (indeks tidak ikut dump). Bila disk tujuan kurang,
+  `migrate` menampilkan rincian kebutuhan, ruang LVM tujuan yang belum dialokasikan beserta perintah
+  `lvextend`-nya, dan mount lain yang lebih lega; ruang diukur di filesystem tempat PostgreSQL berada
 - Test baru: `tests/pg.sh` (cluster PostgreSQL sementara) dan `tests/e2e-mock.sh` (alur migrate/restore
   lengkap dengan ssh/sudo/systemctl tiruan) — tanpa root
 

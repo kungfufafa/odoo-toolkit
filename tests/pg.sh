@@ -137,6 +137,10 @@ check "inventaris: filestore ketemu" test "$INV_FILESTORE" = "$FS"
 check "inventaris: 2 file" test "$INV_FS_FILES" = 2
 check "inventaris: 3 lampiran berbasis file" test "$INV_ATT_FILES" = 3
 check "inventaris: collation" test "$INV_DB_COLLATE" = "C.UTF-8"
+tables_measured() { (( INV_TABLE_BYTES > 0 && INV_TABLE_BYTES < INV_DB_BYTES )); }
+check "inventaris: data tabel terukur terpisah dari indeks" tables_measured
+dump_estimate_ok() { [[ "$(estimate_dump_bytes)" == "$(( INV_TABLE_BYTES / 4 ))" && "$(INV_TABLE_BYTES=0 estimate_dump_bytes)" == "$(( INV_DB_BYTES / 3 ))" ]]; }
+check "perkiraan dump dari data tabel (cadangan: 1/3 database)" dump_estimate_ok
 guard_ok() { (INV_ATT_FILES=3; INV_FILESTORE=x; INV_FS_FILES=2; FORCE=0; filestore_guard); }
 guard_reject() { ! (INV_ATT_FILES=3; INV_FILESTORE=""; INV_FS_FILES=0; FORCE=0; filestore_guard); }
 guard_forced() { (INV_ATT_FILES=3; INV_FILESTORE=""; INV_FS_FILES=0; FORCE=1; filestore_guard); }
@@ -166,6 +170,8 @@ MANIFEST_DB_ENCODING=UTF8 MANIFEST_DB_COLLATE=xx_ZZ.UTF-8 MANIFEST_DB_CTYPE=xx_Z
 check "locale sumber tidak tersedia: database tetap dibuat (dengan peringatan)" db_exists fallback_db
 
 echo "=== Restore paralel + verifikasi ==="
+pgopts_ok() { [[ "$(restore_pgoptions 4)" =~ ^-c\ maintenance_work_mem=[0-9]+MB\ -c\ synchronous_commit=off$ ]]; }
+check "opsi sesi pg_restore (maintenance_work_mem)" pgopts_ok
 MANIFEST_DB_ENCODING=UTF8 MANIFEST_DB_COLLATE=C.UTF-8 MANIFEST_DB_CTYPE=C.UTF-8 create_database dst_db >/dev/null
 RESTORE_JOBS=2 restore_dump dst_db "${ST}/database.dump" "${T}/restore.err" >/dev/null && ok "restore_dump -j2" || bad "restore_dump -j2"
 check "log error restore kosong" test ! -s "${T}/restore.err"

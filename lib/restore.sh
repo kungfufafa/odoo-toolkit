@@ -245,12 +245,28 @@ dump_extensions() {
     sed -nE 's/^CREATE EXTENSION (IF NOT EXISTS )?"?([A-Za-z0-9_-]+)"? WITH SCHEMA "?([A-Za-z0-9_]+)"?;.*/\2\t\3/p'
 }
 
+# Opsi sesi untuk pg_restore. Pembuatan indeks adalah bagian terlama restore dan jauh lebih
+# cepat dengan maintenance_work_mem besar (bawaan PostgreSQL hanya 64 MB): seperempat RAM
+# dibagi rata antar job, maksimum 1 GB per job. synchronous_commit=off aman di sini karena
+# restore yang terputus memang diulang dari awal.
+restore_pgoptions() {
+  local jobs="${1:-1}" mem_kb mwm
+  mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+  [[ "$mem_kb" =~ ^[0-9]+$ ]] || mem_kb=0
+  (( jobs >= 1 )) || jobs=1
+  mwm=$(( mem_kb / 1024 / (jobs * 4) ))
+  (( mwm < 64 )) && mwm=64
+  (( mwm > 1024 )) && mwm=1024
+  echo "-c maintenance_work_mem=${mwm}MB -c synchronous_commit=off"
+}
+
 # restore_dump DB DUMP ERRLOG — pg_restore paralel; mengembalikan kode keluar pg_restore
 restore_dump() {
-  local db="$1" dump="$2" errlog="$3" jobs rc=0
+  local db="$1" dump="$2" errlog="$3" jobs opts rc=0
   jobs="$(restore_jobs)"
-  log "pg_restore: ${jobs} job paralel (atur dengan RESTORE_JOBS)"
-  as_postgres pg_restore -p "$(db_port)" -d "$db" --no-owner --role="$ODOO_USER" -j "$jobs" "$dump" \
-    2>"$errlog" || rc=$?
+  opts="$(restore_pgoptions "$jobs")"
+  log "pg_restore: ${jobs} job paralel (atur dengan RESTORE_JOBS)${opts:+, ${opts//-c /}}"
+  as_postgres env "PGOPTIONS=${opts}" pg_restore -p "$(db_port)" -d "$db" --no-owner --role="$ODOO_USER" \
+    -j "$jobs" "$dump" 2>"$errlog" || rc=$?
   return "$rc"
 }

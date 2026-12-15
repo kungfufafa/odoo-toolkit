@@ -289,6 +289,43 @@ if db_exists "$DB"; then
 fi
 odoo_service stop 2>/dev/null || true
 
+# Filestore dipasang lebih dulu: filestore lama di server ini (bila ada) dibuang sebelum restore
+# database, sehingga ruangnya terpakai untuk restore.
+FS_DEST="${DATA_DIR}/filestore/${DB}"
+mkdir -p "${DATA_DIR}/filestore"
+if [[ "$SRC_KIND" == "zip" ]]; then
+  if (( FS_FILES > 0 )); then
+    log "Restore filestore (${FS_FILES} file)..."
+    rm -rf "$FS_DEST"
+    odoo_zip extract-filestore "$BUNDLE" "$FS_DEST" >/dev/null
+  fi
+elif [[ -d "${STAGING}/filestore" ]]; then
+  log "Pasang filestore ke ${FS_DEST}..."
+  if [[ "${BUNDLE_CONSUME:-0}" == "1" ]]; then
+    rm -rf "$FS_DEST"
+    mv "${STAGING}/filestore" "$FS_DEST"
+  else
+    mkdir -p "$FS_DEST"
+    rsync -a --delete "${STAGING}/filestore/" "${FS_DEST}/"
+  fi
+else
+  FS_ARCHIVE=""
+  for f in "${STAGING}/filestore.tar.zst" "${STAGING}/filestore.tar.gz"; do
+    [[ -f "$f" ]] && FS_ARCHIVE="$f" && break
+  done
+  if [[ -n "$FS_ARCHIVE" ]]; then
+    log "Restore filestore..."
+    rm -rf "$FS_DEST"
+    TMPFS="$(mktemp -d "${DATA_DIR}/filestore/.restore.XXXXXX")"
+    extract_archive_to "$FS_ARCHIVE" "$TMPFS"
+    FS_SRC="$(find "$TMPFS" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    [[ -n "$FS_SRC" ]] && mv "$FS_SRC" "$FS_DEST"
+    rm -rf "$TMPFS"
+  fi
+fi
+mkdir -p "$FS_DEST"
+
+
 T_RESTORE=$SECONDS
 RESTORE_PORT="$(db_port)"
 log "Restore database ${DB}..."
@@ -353,41 +390,7 @@ if [[ -n "$STAGING" && -f "${STAGING}/verify.tsv" && "${VERIFY:-1}" != "0" ]]; t
   fi
 fi
 
-# Filestore
-FS_DEST="${DATA_DIR}/filestore/${DB}"
-mkdir -p "${DATA_DIR}/filestore"
-if [[ "$SRC_KIND" == "zip" ]]; then
-  if (( FS_FILES > 0 )); then
-    log "Restore filestore (${FS_FILES} file)..."
-    rm -rf "$FS_DEST"
-    odoo_zip extract-filestore "$BUNDLE" "$FS_DEST" >/dev/null
-  fi
-elif [[ -d "${STAGING}/filestore" ]]; then
-  log "Pasang filestore ke ${FS_DEST}..."
-  if [[ "${BUNDLE_CONSUME:-0}" == "1" ]]; then
-    rm -rf "$FS_DEST"
-    mv "${STAGING}/filestore" "$FS_DEST"
-  else
-    mkdir -p "$FS_DEST"
-    rsync -a --delete "${STAGING}/filestore/" "${FS_DEST}/"
-  fi
-else
-  FS_ARCHIVE=""
-  for f in "${STAGING}/filestore.tar.zst" "${STAGING}/filestore.tar.gz"; do
-    [[ -f "$f" ]] && FS_ARCHIVE="$f" && break
-  done
-  if [[ -n "$FS_ARCHIVE" ]]; then
-    log "Restore filestore..."
-    rm -rf "$FS_DEST"
-    TMPFS="$(mktemp -d "${DATA_DIR}/filestore/.restore.XXXXXX")"
-    extract_archive_to "$FS_ARCHIVE" "$TMPFS"
-    FS_SRC="$(find "$TMPFS" -mindepth 1 -maxdepth 1 -type d | head -1)"
-    [[ -n "$FS_SRC" ]] && mv "$FS_SRC" "$FS_DEST"
-    rm -rf "$TMPFS"
-  fi
-fi
-mkdir -p "$FS_DEST"
-
+# Kelengkapan filestore dicek terhadap database hasil restore
 FS_STATE=""
 if [[ -n "$STAGING" && -f "${STAGING}/filestore-missing.txt" && "${VERIFY:-1}" != "0" ]]; then
   FS_MISSING="${RESTORE_LOG_DIR}/filestore-missing-${DB}-${TS}.txt"
@@ -529,6 +532,7 @@ fi
 [[ -n "${NEW_BASE_URL:-}" ]] && psql_as_postgres -d "$DB" -qc \
   "UPDATE ir_config_parameter SET value='${NEW_BASE_URL}' WHERE key='web.base.url';"
 
+log "Membersihkan compiled assets lama (bisa beberapa menit pada database besar)..."
 psql_as_postgres -d "$DB" -qc \
   "DELETE FROM ir_attachment WHERE url LIKE '/web/assets/%' OR name LIKE 'web.assets_%';" 2>/dev/null || true
 
@@ -561,7 +565,15 @@ fi
 
 if [[ "$APPLY_HARDENING" == "1" ]]; then
   [[ -n "$STAGING" ]] && restore_patch_backups "$STAGING"
-  EGRESS_LAN_CIDR="$LAN_CIDR" DB="$DB" "${TOOLKIT_ROOT}/commands/harden.sh" "$DB"
+  if ! EGRESS_LAN_CIDR="$LAN_CIDR" DB="$DB" "${TOOLKIT_ROOT}/commands/harden.sh" "$DB"; then
+    # Jangan biarkan Odoo jalan dengan hardening setengah jadi (mis. tanpa firewall egress)
+    odoo_service stop 2>/dev/null || true
+    warn_box "Hardening GAGAL — Odoo di server ini dihentikan" \
+      "Database SUDAH ter-restore (verifikasi: ${VERIFY_STATE})." \
+      "Yang gagal adalah langkah hardening di atas, bukan data." \
+      "Setelah diperbaiki: sudo odoo-toolkit harden ${DB} && sudo systemctl start ${ODOO_SERVICE}"
+    die "Hardening gagal — data sudah ter-restore, Odoo dihentikan sampai hardening beres"
+  fi
 fi
 
 systemctl enable "${ODOO_SERVICE}" 2>/dev/null || true

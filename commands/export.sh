@@ -55,11 +55,11 @@ TS="$(date '+%Y%m%d-%H%M%S')"
 BUNDLE_DIR="${OUTPUT_DIR}/odoo-toolkit-${DB}-${TS}"
 STAGING="${BUNDLE_DIR}/staging"
 
-# Estimasi ruang: dump terkompresi ~1/3 ukuran database di disk (indeks tidak ikut dump),
+# Estimasi ruang: dump terkompresi diperkirakan dari data tabel (indeks tidak ikut dump),
 # filestore hampir tidak bisa dikompres. Isi staging lalu dibungkus jadi satu file → 2x.
 EST_PKG=0
 [[ "$WITH_PACKAGES" == "1" ]] && EST_PKG=$(( $(repack_space_needed odoo) + 300 * 1024 * 1024 ))
-EST_CONTENT=$(( INV_DB_BYTES / 3 + INV_FS_BYTES ))
+EST_CONTENT=$(( $(estimate_dump_bytes) + INV_FS_BYTES ))
 EST_TOTAL=$(( EST_CONTENT * 2 + EST_PKG + 200 * 1024 * 1024 ))
 ensure_space "$OUTPUT_DIR" "$EST_TOTAL" "bundle export"
 
