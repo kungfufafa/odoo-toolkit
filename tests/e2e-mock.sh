@@ -216,7 +216,7 @@ INSERT INTO res_company (name) VALUES ('PT Contoh');
 INSERT INTO res_users (login, password) SELECT 'user' || g, md5(g::text) FROM generate_series(1, 20) g;
 INSERT INTO res_partner (name) SELECT 'Mitra ' || g FROM generate_series(1, 3000) g;
 INSERT INTO ir_module_module (name, state, latest_version) VALUES ('base', 'installed', '16.0.1.3'), ('web', 'installed', '16.0.1.0'), ('modul_x', 'installed', '16.0.1.0');
-INSERT INTO ir_config_parameter (key, value) VALUES ('web.base.url', 'http://' || :'ip' || ':8069'), ('x.webhook', 'http://127.0.0.1:5679/hook'), ('x.lain', 'https://www.example.com');
+INSERT INTO ir_config_parameter (key, value) VALUES ('web.base.url', 'http://' || :'ip' || ':8069'), ('x.webhook', 'http://127.0.0.1:5679/hook'), ('x.lain', 'https://www.example.com'), ('iap.endpoint', 'http://127.0.0.1/odoo-server-disabled');
 INSERT INTO ir_attachment (name, store_fname, file_size) VALUES ('a.pdf', 'aa/aa11', 4), ('b.png', 'bb/bb22', 4);
 INSERT INTO ir_attachment (name, url) VALUES ('web.assets_backend.js', '/web/assets/1-abc/web.assets_backend.js');
 INSERT INTO ir_cron (name) VALUES ('Kirim email'), ('Fetchmail');
@@ -259,6 +259,7 @@ check "pesan selesai" grep -q 'MIGRASI SELESAI' "$OUT"
 check "perkiraan downtime ditampilkan" grep -q 'Perkiraan downtime bila --cutover' "$OUT"
 check "parameter yang menunjuk localhost dilaporkan" grep -q 'x.webhook = http://127.0.0.1:5679/hook' "$OUT"
 check "parameter lain tidak ikut dilaporkan" bash -c "! grep -q 'x.lain' '$OUT'"
+check "endpoint buatan hardening tidak dilaporkan" bash -c "! grep -q 'iap.endpoint = ' '$OUT'"
 check "jumlah partner sama" test "$(dst_sql 'SELECT count(*) FROM res_partner')" = 3000
 check "hash password user sama" test "$(dst_sql "SELECT md5(string_agg(password, ',' ORDER BY id)) FROM res_users")" = "$(src_sql "SELECT md5(string_agg(password, ',' ORDER BY id)) FROM res_users")"
 check "pemilik tabel = odoo" test "$(dst_sql "SELECT tableowner FROM pg_tables WHERE tablename = 'res_partner'")" = odoo

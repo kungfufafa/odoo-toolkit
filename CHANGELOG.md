@@ -43,6 +43,11 @@
   tumpang tindih), divalidasi `nft -c` sebelum dipasang, dan tidak lagi memakai `destroy table`
   (tidak ada di nft lama)
 
+- Ringkasan restore melaporkan modul Studio/impor (`studio_customization`, hasil Import Module) sebagai
+  "kode tidak ada di addons_path", padahal modul itu memang tersimpan di database
+- Daftar "parameter yang masih menunjuk ke server lama" memuat endpoint `odoo-server-disabled` buatan
+  hardening toolkit sendiri
+
 ### Reliabilitas
 - `migrate` tetap berjalan walau sesi terminal/SSH operator tertutup: setelah password dan
   konfirmasi, pekerjaan dijalankan di process group tersendiri (sudo mode pty mematikan process

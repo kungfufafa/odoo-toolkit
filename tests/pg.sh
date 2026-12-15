@@ -196,6 +196,15 @@ else
   ok "file hilang di tujuan terdeteksi"
 fi
 
+echo "=== Modul Studio/impor bukan 'modul hilang' ==="
+mkdir -p "${T}/addons_kosong"
+MISS_PLAIN="$(missing_modules dst_db "${T}/addons_kosong" | paste -sd' ')"
+check "tanpa kolom imported: query tetap jalan" test "$MISS_PLAIN" = "base sale"
+psql_as_postgres -q -d dst_db -c "ALTER TABLE ir_module_module ADD COLUMN imported boolean; INSERT INTO ir_module_module (name, state, imported) VALUES ('studio_customization', 'installed', NULL), ('modul_impor', 'installed', true), ('modul_hilang', 'installed', false)" >/dev/null
+check "modul Studio & impor tidak dilaporkan hilang" test "$(missing_modules dst_db "${T}/addons_kosong" | paste -sd' ')" = "base modul_hilang sale"
+check "modul Studio & impor terdaftar sebagai tersimpan di database" test "$(imported_modules dst_db | paste -sd' ')" = "modul_impor studio_customization"
+psql_as_postgres -q -d dst_db -c "DELETE FROM ir_module_module WHERE name IN ('studio_customization', 'modul_impor', 'modul_hilang'); ALTER TABLE ir_module_module DROP COLUMN imported" >/dev/null
+
 echo "=== Verifikasi menangkap data yang berbeda ==="
 psql_as_postgres -q -d dst_db -c "UPDATE res_users SET password = 'diubah' WHERE id = 7" >/dev/null
 verify_collect dst_db > "${T}/dst2.tsv"
