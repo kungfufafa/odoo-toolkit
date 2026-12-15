@@ -22,10 +22,12 @@ Migrasi / backup:
   sudo odoo-toolkit export
   scp /var/backups/odoo-toolkit-*.tar.zst root@TUJUAN:/var/backups/
 
-Pindah server otomatis via SSH (export + kirim + setup + restore + verifikasi):
-  sudo odoo-toolkit migrate root@IP-BARU --dry-run      # cek dulu
-  sudo odoo-toolkit migrate root@IP-BARU                # salin, server ini tetap jalan
-  sudo odoo-toolkit migrate root@IP-BARU --cutover      # pindah final, server ini dimatikan
+Pindah server otomatis via SSH — hanya Odoo (DB, filestore, addons, config, paket), bukan
+seluruh isi server. File .deb Odoo tidak wajib: di-repack dari paket terpasang bila perlu.
+  sudo odoo-toolkit inventory                           # apa saja yang ikut pindah
+  sudo odoo-toolkit migrate USER@IP-BARU --dry-run      # cek dulu
+  sudo odoo-toolkit migrate USER@IP-BARU                # uji coba, server ini tetap jalan
+  sudo odoo-toolkit migrate USER@IP-BARU --cutover      # pindah final, Odoo di sini dimatikan
 
 Restore / pindah server manual:
   sudo ODOO_DEB=/path/odoo_16.deb odoo-toolkit setup    # jika Odoo belum ada
@@ -46,6 +48,7 @@ Perintah:
   export|backup    Backup bundle siap pindah server
   import|restore   Restore bundle toolkit atau backup .zip Odoo
   migrate|move     Pindahkan Odoo ke server lain via SSH (satu perintah)
+  inventory|audit  Lihat apa yang akan dipindah + hal yang perlu dibereskan
   harden           Offline hardening (publisher, IAP, egress, UI)
   status           Cek konfigurasi & hardening
   scan             Pindai koneksi outbound Odoo
@@ -59,6 +62,9 @@ Flag global:
   --force          Paksa operasi destruktif
 
 Variabel env: DB, ODOO_DEB, NEW_BASE_URL, EGRESS_MODE, INSTALL_DIR, NEUTRALIZE, ...
+  RESTORE_JOBS=N   Job paralel pg_restore (default: jumlah CPU, maks 8)
+  VERIFY=0         Lewati verifikasi jumlah baris tiap tabel saat export/restore
+  ZSTD_LEVEL=3     Level kompresi arsip (naikkan hanya bila RAM longgar)
   EGRESS_FORCE=1   Paksa firewall egress walau ODOO_USER adalah akun login
   APT_FALLBACK_MIRROR  Mirror apt cadangan bila mirror utama gagal (default archive.ubuntu.com)
   OTK_NO_TUI=1     Jangan buka TUI saat tanpa argumen (tetap tampilkan help)

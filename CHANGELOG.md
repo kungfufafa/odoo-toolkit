@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.3.0 — Pindah server yang persis sama: repack paket, sinkron langsung, verifikasi tiap tabel
+
+### Fitur
+- `migrate` ditulis ulang menjadi sinkron langsung: filestore & custom addons di-`rsync` folder-ke-folder
+  (pra-sinkron saat Odoo masih jalan, tanpa arsip sementara), database di-dump dari satu snapshot lalu
+  di-restore paralel. Tidak ada lagi bundle ganda di disk sumber, dan PostgreSQL + Odoo di tujuan
+  dipasang **sebelum** Odoo lama dihentikan (downtime cutover lebih pendek)
+- File `.deb` Odoo tidak wajib: bila tidak ada, atau paket terpasang sudah di-patch, `.deb` dibuat ulang
+  dari paket terpasang (repack) sehingga kode di server baru identik. `wkhtmltox` ikut dibawa & dipasang
+- Verifikasi otomatis saat `restore`/`migrate`, sebelum Odoo dinyalakan: jumlah baris **setiap tabel**,
+  sidik jari data (user + hash password, grup, jurnal debit/kredit, payment, stok, order, attachment) dan
+  kelengkapan filestore dibandingkan dengan data sumber yang diambil pada snapshot yang sama dengan dump.
+  Bila berbeda, proses berhenti dan Odoo tidak dinyalakan (`--force` untuk tetap lanjut)
+- Mode SALIN kini uji coba tanpa downtime: Odoo sumber tidak dihentikan, dan salinan **dinetralkan** secara
+  default (cron, email keluar, fetchmail) — `--live-copy` untuk salinan aktif penuh
+- Perintah baru `inventory`: apa saja yang ikut pindah, ukuran, dan hal yang perlu dibereskan
+- `export --with-packages` menyertakan paket Odoo + wkhtmltopdf; `restore` di server kosong memasangnya
+- `restore` menerima folder bundle (dipakai `migrate`), `pg_restore -j` paralel (`RESTORE_JOBS`), dump
+  zstd (PostgreSQL ≥ 16), database dibuat dengan encoding/collation yang sama dengan sumber
+- `web.base.url` berbasis domain dipertahankan; hanya URL ber-IP/hostname server lama yang diganti
+  (`--base-url URL|keep`). Ringkasan akhir menampilkan parameter sistem yang masih menunjuk ke server lama
+- Egress block mengikuti sumber (tidak dipasang bila sumber tidak memakai; LAN sumber tetap diizinkan);
+  paket `odoo` di-hold bila di sumber di-hold; password role PostgreSQL & `db_port` disesuaikan
+
+### Perbaikan bug
+- **Custom addons tidak terbaca setelah restore bundle**: arsip terpasang di
+  `custom-addons/custom-addons/<key>` sedangkan `addons_path` menunjuk satu tingkat di atasnya. Urutan
+  `addons_path` kini juga dipertahankan seperti sumber
+- **Filestore bisa terlewat tanpa peringatan** bila `data_dir` tidak diset di `odoo.conf` (bawaan paket
+  .deb): lokasi bawaan Odoo `~odoo/.local/share/Odoo` kini dideteksi, dan export berhenti bila database
+  punya lampiran berbasis file tetapi filestore tidak ditemukan
+- Verifikasi `migrate` lama membandingkan jumlah `ir_attachment` setelah compiled assets dihapus —
+  selalu berbeda pada database yang pernah dibuka. Diganti verifikasi sebelum ada perubahan
+- Paket berstatus `hold` dianggap belum terpasang oleh `install-odoo`
+- Kompresi `zstd -19 -T0` memakai ratusan MB RAM & sangat lambat untuk isi yang sudah terkompresi —
+  default kini level 3 (`ZSTD_LEVEL`), pembungkus bundle level 1
+- `core/` dengan garis miring akhir atau symlink tidak lagi dianggap custom addons (1,4 GB ikut ter-bundle)
+
+### Reliabilitas
+- `export`/`migrate` berhenti di awal bila RAM tersedia < 300 MB (server bisa macet total)
+- PostgreSQL tujuan yang lebih lama dari sumber ditolak sejak pre-check
+- Estimasi ruang disk memperhitungkan staging + bundle; progres ukuran dump tiap menit
+- Test baru: `tests/pg.sh` (cluster PostgreSQL sementara) dan `tests/e2e-mock.sh` (alur migrate/restore
+  lengkap dengan ssh/sudo/systemctl tiruan) — tanpa root
+
 ## 1.2.0 — Pindah server via SSH, restore backup .zip Odoo & pengalaman restore lebih ramah
 
 ### Fitur

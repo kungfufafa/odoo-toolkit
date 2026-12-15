@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Smoke tests
         run: bash tests/smoke.sh
+      - name: PostgreSQL integration (dump snapshot, restore paralel, verifikasi)
+        run: bash tests/pg.sh
 
   shellcheck:
     runs-on: ubuntu-latest

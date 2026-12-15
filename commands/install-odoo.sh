@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
-# Pasang PostgreSQL + Odoo .deb
+# Pasang PostgreSQL + Odoo .deb (+ wkhtmltopdf bila paketnya disediakan)
+#   PACKAGES_DIR=/folder  folder berisi odoo_*.deb dan/atau wkhtmltox_*.deb
+#   WKHTMLTOPDF_APT=1     pasang wkhtmltopdf dari repositori distro bila belum ada
 set -euo pipefail
 TOOLKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../lib/common.sh
 source "${TOOLKIT_ROOT}/lib/common.sh"
+# shellcheck source=../lib/packages.sh
+source "${TOOLKIT_ROOT}/lib/packages.sh"
 load_config
 need_root
 
-ODOO_DEB="${ODOO_DEB:-${1:-}}"
-[[ -n "$ODOO_DEB" ]] || die "Set ODOO_DEB=/path/to/odoo.deb atau: odoo-toolkit install-odoo /path/to/odoo.deb"
-[[ -f "$ODOO_DEB" ]] || die "File deb tidak ditemukan: ${ODOO_DEB}"
+ODOO_DEB="${1:-${ODOO_DEB:-}}"
+PACKAGES_DIR="${PACKAGES_DIR:-}"
+if [[ -z "$ODOO_DEB" && -n "$PACKAGES_DIR" ]]; then
+  ODOO_DEB="$(find "$PACKAGES_DIR" -maxdepth 1 -type f -name 'odoo_*.deb' 2>/dev/null | head -1 || true)"
+fi
+if ! command -v odoo >/dev/null 2>&1; then
+  [[ -n "$ODOO_DEB" ]] || die "Set ODOO_DEB=/path/to/odoo.deb atau: odoo-toolkit install-odoo /path/to/odoo.deb"
+  [[ -f "$ODOO_DEB" ]] || die "File deb tidak ditemukan: ${ODOO_DEB}"
+fi
 
 log "Install dependencies..."
 export DEBIAN_FRONTEND=noninteractive
@@ -27,8 +37,13 @@ if ! command -v odoo >/dev/null 2>&1; then
 else
   log "Odoo sudah terpasang: $(odoo_pkg_version)"
 fi
-dpkg-query -W -f='${Status}' odoo 2>/dev/null | grep -q 'install ok installed' || \
+pkg_installed odoo || \
   die "Paket odoo belum terkonfigurasi penuh. Jalankan: sudo apt-get install -f"
+
+# wkhtmltopdf: dari paket yang disediakan (PACKAGES_DIR) atau repositori distro
+if [[ -n "$PACKAGES_DIR" || "${WKHTMLTOPDF_APT:-0}" == "1" ]]; then
+  install_wkhtmltopdf "$PACKAGES_DIR" || true
+fi
 
 ensure_odoo_python_deps
 odoo_import_check || warn "Lanjut, tetapi service Odoo kemungkinan gagal start"

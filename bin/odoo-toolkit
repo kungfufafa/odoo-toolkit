@@ -73,6 +73,7 @@ case "$CMD" in
   export|backup)        run_command export "$@" ;;
   import|restore)       run_command import "$@" ;;
   migrate|move)         run_command migrate "$@" ;;
+  inventory|audit)      run_command inventory "$@" ;;
   harden)               run_command harden "$@" ;;
   status)               run_command status "$@" ;;
   tui|menu)             run_command tui "$@" ;;
