@@ -263,8 +263,28 @@ if [[ -n "$DUMP" && -n "$MANIFEST_PG" ]]; then
   fi
 fi
 
-# Ruang disk untuk database (+ filestore)
-ensure_space "$(pg_data_dir)" "$(( DB_NEED + 1073741824 ))" "database '${DB}'"
+# Ruang disk untuk database (+ filestore). Database lama bernama sama akan di-drop dan filestore
+# lamanya dibuang sebelum restore, jadi ruang keduanya dihitung sebagai tersedia.
+PG_DIR="$(pg_data_dir)"
+RECLAIM=0
+if db_exists "$DB"; then
+  OLD_DB_BYTES="$(db_size "$DB")"
+  [[ "$OLD_DB_BYTES" =~ ^[0-9]+$ ]] && RECLAIM=$(( RECLAIM + OLD_DB_BYTES ))
+fi
+OLD_FS="${DATA_DIR}/filestore/${DB}"
+if [[ -d "$OLD_FS" && "$SRC_KIND" != "zip" ]] && same_filesystem "$OLD_FS" "$PG_DIR"; then
+  OLD_FS_BYTES="$(dir_size_bytes "$OLD_FS")"
+  [[ "$OLD_FS_BYTES" =~ ^[0-9]+$ ]] && RECLAIM=$(( RECLAIM + OLD_FS_BYTES ))
+fi
+SPACE_NEED=$(( DB_NEED + 1073741824 - RECLAIM ))
+if (( RECLAIM > 0 )); then
+  log "Data lama '${DB}' di server ini akan ditimpa: $(human_bytes "$RECLAIM") bebas lagi sebelum restore"
+fi
+if (( SPACE_NEED > 0 )); then
+  ensure_space "$PG_DIR" "$SPACE_NEED" "database '${DB}'"
+else
+  log "Ruang disk OK: data lama yang ditimpa lebih besar dari kebutuhan restore"
+fi
 
 # Pasang toolkit dari bundle (bootstrap tanpa git clone)
 if [[ -n "$STAGING" && -d "${STAGING}/toolkit" ]]; then

@@ -110,6 +110,7 @@ check "detect_filestore" bash -c "$LIBS; ODOO_CONF='$MT/odoo.conf'; unset DATA_D
 check "addons_path: core / custom / missing terurut" bash -c "$LIBS; ODOO_CONF='$MT/odoo.conf'; core_addons_path() { echo '$MT/core'; }; addons_path_json | python3 -I -c 'import json,sys; a=json.load(sys.stdin); assert [e[\"kind\"] for e in a] == [\"core\",\"custom\",\"missing\"], a; assert a[1][\"modules\"] == 1 and a[1][\"key\"]'"
 check "core dengan garis miring akhir bukan custom addons" bash -c "$LIBS; ODOO_CONF='$MT/odoo.conf'; core_addons_path() { echo '$MT/core'; }; test \"\$(detect_custom_addons)\" = '$MT/custom'"
 check "fmt_duration" bash -c "$LIBS; test \"\$(fmt_duration 3725)\" = '1 jam 2 mnt' && test \"\$(fmt_duration 65)\" = '1 mnt 5 dtk'"
+check "same_filesystem: folder & anaknya (yang belum ada)" bash -c "$LIBS; same_filesystem '$MT' '$MT/belum/ada'"
 check "memory_guard menolak bila RAM kurang" bash -c "$LIBS; FORCE=0; ! (memory_guard 99999999) >/dev/null 2>&1"
 check "memory_guard --force tetap lanjut" bash -c "$LIBS; FORCE=1; memory_guard 99999999 2>/dev/null"
 check "kompresi dump bisa dipaksa gzip" bash -c "$LIBS; DUMP_COMPRESS=gzip; test \"\$(dump_compress_method)\" = gzip"

@@ -503,6 +503,16 @@ lvm_free_hint() {
   echo "LVM masih punya $(human_bytes "$vg_free") kosong → sudo lvextend -r -l +100%FREE ${lv}"
 }
 
+# Benar bila dua path berada di filesystem yang sama (path yang belum ada: pakai induknya)
+same_filesystem() {
+  local a="$1" b="$2" da db
+  while [[ ! -e "$a" && "$a" != "/" ]]; do a="$(dirname "$a")"; done
+  while [[ ! -e "$b" && "$b" != "/" ]]; do b="$(dirname "$b")"; done
+  da="$(df -P "$a" 2>/dev/null | awk 'NR==2 {print $1}')"
+  db="$(df -P "$b" 2>/dev/null | awk 'NR==2 {print $1}')"
+  [[ -n "$da" && "$da" == "$db" ]]
+}
+
 # ensure_space PATH BYTES "keterangan" — die dengan petunjuk bila kurang
 ensure_space() {
   local path="$1" needed="$2" what="${3:-data}" avail hint

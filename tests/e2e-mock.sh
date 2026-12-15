@@ -140,10 +140,13 @@ exit 1
 EOF
 cat > "${STUB}/df" <<'EOF'
 #!/usr/bin/env bash
-# Sisi "remote" dengan OTK_MOCK_SMALLDISK: / hanya 100 MB kosong, ada /data 900 GB
+# Sisi "remote" dengan OTK_MOCK_SMALLDISK: / hanya 100 MB kosong (atau sebanyak byte yang
+# diberikan bila nilainya > 1), ada /data 900 GB
 if [[ "${OTK_MOCK_SIDE:-}" == "remote" && -n "${OTK_MOCK_SMALLDISK:-}" ]]; then
+  avail=100000000
+  [[ "$OTK_MOCK_SMALLDISK" =~ ^[0-9]+$ && "$OTK_MOCK_SMALLDISK" -gt 1 ]] && avail="$OTK_MOCK_SMALLDISK"
   echo "Filesystem 1-blocks Used Available Capacity Mounted on"
-  echo "/dev/mapper/vg-root 100000000000 99900000000 100000000 99% /"
+  echo "/dev/mapper/vg-root 100000000000 99900000000 ${avail} 99% /"
   [[ "$*" == *-x* ]] && echo "/dev/sdb1 1000000000000 100000000000 900000000000 10% /data"
   exit 0
 fi
@@ -282,6 +285,16 @@ check "egress tidak dipasang (sumber tidak memakai)" test "$(grep -c 'Egress blo
 DUMP="$(find "${T}/src/backups" -name database.dump | head -1)"
 check "dump lokal tersimpan (izin folder 700)" test -s "$DUMP" -a "$(stat -c %a "$(dirname "$(dirname "$DUMP")")")" = 700
 
+# ---------------------------------------------------------------- 2b. disk tujuan pas-pasan
+# Regresi: restore di tujuan harus menghitung database lama yang akan ditimpa. Ruang kosong
+# diset 1 GB + 5 MB: kurang untuk kebutuhan mentah (~1 GB + ukuran database), cukup setelah
+# ukuran database lama (~8 MB) diperhitungkan.
+echo "=== migrate ulang ke tujuan yang disknya pas-pasan (data lama ditimpa) ==="
+OUT="${T}/tight.log"
+if OTK_MOCK_SMALLDISK=$(( 1024 * 1024 * 1024 + 5 * 1024 * 1024 )) migrate > "$OUT" 2>&1; then ok "migrate ulang sukses walau disk pas-pasan"; else bad "migrate ulang sukses walau disk pas-pasan"; tail -n 25 "$OUT"; fi
+check "restore menghitung data lama yang ditimpa" grep -q 'akan ditimpa: .* bebas lagi sebelum restore' "$OUT"
+check "verifikasi tetap cocok" grep -q 'Verifikasi data COCOK' "$OUT"
+
 # ---------------------------------------------------------------- 3. data berubah + cutover
 echo "=== migrate --cutover (data sumber bertambah, DB tujuan ditimpa) ==="
 src_sql "INSERT INTO res_partner (name) SELECT 'Baru ' || g FROM generate_series(1, 25) g" >/dev/null
@@ -327,8 +340,17 @@ if command -v script >/dev/null 2>&1; then
     if [[ -n "$MLOG" ]] && grep -q '=== 4/7' "$MLOG" 2>/dev/null; then break; fi
     sleep 0.1
   done
+  # Tiru penutupan sesi sungguhan: terminal mati, lalu (seperti sudo mode pty) SIGTERM dikirim
+  # ke process group perintah asal. Pekerja migrasi ada di process group lain dan harus selamat.
+  PARENT_PID="$(pgrep -o -f 'commands/migrate.sh mock@localhost' || true)"
+  PARENT_PGID="$(ps -o pgid= -p "${PARENT_PID:-0}" 2>/dev/null | tr -d ' ' || true)"
   kill -KILL "$SCRIPT_PID" 2>/dev/null || true
   wait "$SCRIPT_PID" 2>/dev/null || true
+  if [[ "$PARENT_PGID" =~ ^[0-9]+$ ]]; then
+    kill -TERM -- "-${PARENT_PGID}" 2>/dev/null || true
+    sleep 0.5
+    kill -KILL -- "-${PARENT_PGID}" 2>/dev/null || true
+  fi
   CUT_AT="$(grep -c '' "$MLOG" 2>/dev/null || echo 0)"
   for _ in $(seq 1 300); do
     if grep -q 'MIGRASI SELESAI\|ERROR:' "$MLOG" 2>/dev/null; then break; fi
@@ -337,7 +359,8 @@ if command -v script >/dev/null 2>&1; then
   check "log migrate dibuat" test -s "$MLOG"
   check "terminal diberi tahu lokasi log" grep -q 'Proses dilepas dari terminal' "$TTY_OUT"
   check "terminal menampilkan isi log selagi tersambung" grep -q '=== 2/7' "$TTY_OUT"
-  check "migrate selesai walau terminal diputus di tengah jalan" grep -q 'MIGRASI SELESAI' "$MLOG"
+  check "proses induk (terminal) memang sudah mati" bash -c "! kill -0 '${PARENT_PID:-0}' 2>/dev/null"
+  check "migrate selesai walau sesi terminal ditutup & grup prosesnya dimatikan" grep -q 'MIGRASI SELESAI' "$MLOG"
   check "proses masih menulis log setelah terminal putus" test "$(grep -c '' "$MLOG")" -gt "$CUT_AT"
   check "verifikasi tetap dijalankan" grep -q 'Verifikasi data COCOK' "$MLOG"
   unset OTK_LOG_DIR
