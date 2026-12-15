@@ -48,6 +48,13 @@
 - Daftar "parameter yang masih menunjuk ke server lama" memuat endpoint `odoo-server-disabled` buatan
   hardening toolkit sendiri
 
+- **Odoo sempat berjalan tanpa firewall egress saat hardening**: aturan `nft` baru dimuat setelah
+  langkah-langkah yang menyalakan ulang Odoo. Sekarang firewall dimuat paling awal
+- **Firewall egress bisa hilang diam-diam** (unit gagal saat boot, atau tabelnya terhapus oleh
+  `nft flush ruleset` / service `nftables`). Service Odoo kini `Requires=` unit blokir dan mengecek
+  tabelnya sebelum start (dimuat ulang bila hilang; bila gagal, Odoo tidak start), dan penjaga
+  `odoo-egress-guard.timer` memuat ulang tabel tiap menit bila terhapus saat Odoo berjalan
+
 ### Reliabilitas
 - `migrate` tetap berjalan walau sesi terminal/SSH operator tertutup: setelah password dan
   konfirmasi, pekerjaan dijalankan di process group tersendiri (sudo mode pty mematikan process

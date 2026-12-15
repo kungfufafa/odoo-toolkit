@@ -24,6 +24,38 @@ fi
 
 log "Hardening: ${DB} | egress=${EGRESS_MODE} | LAN=${LAN_CIDR}"
 
+# Firewall egress DULU — sebelum langkah-langkah di bawah menyalakan ulang Odoo — supaya tidak
+# ada saat di mana Odoo berjalan di server ini tanpa blokir (penting saat cutover: database
+# tidak dinetralkan, cron yang jatuh tempo bisa langsung jalan).
+case "$EGRESS_MODE" in
+  whitelist)
+    [[ -f "$WHITELIST" ]] || { mkdir -p /etc/odoo; cp -a "$EGRESS_EXAMPLE" "$WHITELIST"; }
+    ODOO_USER="$ODOO_USER" EGRESS_LAN_CIDR="$LAN_CIDR" \
+      "${SCRIPTS_ROOT}/generate-odoo-egress-nft.sh" "$WHITELIST" "$LAN_CIDR"
+    install_egress_block_unit
+    nft -f /etc/nftables.d/odoo-egress.nft
+    install_egress_guard
+    systemctl daemon-reload
+    systemctl enable --now odoo-egress-block.service odoo-egress-guard.timer
+    log "Egress whitelist aktif (dimuat sebelum Odoo dinyalakan; Odoo tidak bisa start tanpa aturan ini)"
+    ;;
+  strict)
+    if [[ -x "${SCRIPTS_ROOT}/odoo-egress.sh" ]]; then
+      "${SCRIPTS_ROOT}/odoo-egress.sh" apply
+      install_egress_guard
+      systemctl daemon-reload
+      systemctl enable --now odoo-egress-guard.timer
+    fi
+    ;;
+  off)
+    remove_egress_guard
+    log "Egress dilewati"
+    ;;
+  *)
+    die "EGRESS_MODE invalid: ${EGRESS_MODE}"
+    ;;
+esac
+
 [[ -x "${SCRIPTS_ROOT}/disable-publisher-warranty.sh" ]] && \
   ODOO_CONF="$ODOO_CONF" "${SCRIPTS_ROOT}/disable-publisher-warranty.sh" apply
 
@@ -38,27 +70,5 @@ else
     UPDATE ir_config_parameter SET value='' WHERE key='database.expiration_reason';
   " 2>/dev/null || true
 fi
-
-case "$EGRESS_MODE" in
-  whitelist)
-    [[ -f "$WHITELIST" ]] || { mkdir -p /etc/odoo; cp -a "$EGRESS_EXAMPLE" "$WHITELIST"; }
-    ODOO_USER="$ODOO_USER" EGRESS_LAN_CIDR="$LAN_CIDR" \
-      "${SCRIPTS_ROOT}/generate-odoo-egress-nft.sh" "$WHITELIST" "$LAN_CIDR"
-    install_egress_block_unit
-    nft -f /etc/nftables.d/odoo-egress.nft
-    systemctl daemon-reload
-    systemctl enable odoo-egress-block.service
-    log "Egress whitelist aktif"
-    ;;
-  strict)
-    [[ -x "${SCRIPTS_ROOT}/odoo-egress.sh" ]] && "${SCRIPTS_ROOT}/odoo-egress.sh" apply
-    ;;
-  off)
-    log "Egress dilewati"
-    ;;
-  *)
-    die "EGRESS_MODE invalid: ${EGRESS_MODE}"
-    ;;
-esac
 
 log "Hardening selesai"

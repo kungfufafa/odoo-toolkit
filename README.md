@@ -238,6 +238,17 @@ sudo odoo-toolkit status
 
 Unit systemd egress diambil dari `scripts/odoo-egress-block.service` (bukan ditulis inline).
 
+Firewall egress dimuat **sebelum** Odoo dinyalakan, dan Odoo dibuat bergantung padanya:
+
+- drop-in `odoo.service.d/10-egress-block.conf`: `Requires=` unit blokir + cek tabel `nft` sebelum
+  start (dimuat ulang bila hilang; bila gagal dimuat, Odoo tidak start)
+- `odoo-egress-guard.timer`: tiap menit memuat ulang tabel bila terhapus (mis. oleh
+  `nft flush ruleset`)
+
+Yang **tidak** dicakup firewall ini: proses yang bukan user Odoo (mis. `sudo odoo shell`), layanan di
+LAN/IP privat yang meneruskan ke internet (proxy, relay SMTP, n8n), dan browser pengguna yang membuka
+tautan ke odoo.com.
+
 ## Struktur repo
 
 ```

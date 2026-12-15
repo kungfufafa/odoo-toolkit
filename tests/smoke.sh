@@ -146,6 +146,31 @@ if command -v nft >/dev/null 2>&1; then
   check "egress: mode cek tidak menulis file" bash -c "EGRESS_CHECK_ONLY=1 $GEN '$MT/wl-empty.conf' '10.0.0.5/24' '$MT/d.nft' && test ! -e '$MT/d.nft'"
   check "egress: aturan rusak ditolak & tidak dipasang" bash -c "! OTK_ALLOW_NONROOT=1 ODOO_USER='x{' TOOLKIT_CONF='$MT/none.conf' bash '${ROOT}/scripts/generate-odoo-egress-nft.sh' '$MT/wl-empty.conf' '10.0.0.5/24' '$MT/e.nft' 2>/dev/null && test ! -e '$MT/e.nft'"
 fi
+echo "=== Odoo bergantung pada firewall egress ==="
+UD="$MT/systemd"
+RENDER="OTK_ALLOW_NONROOT=1 OTK_SYSTEMD_DIR='$UD' TOOLKIT_CONF='$MT/none.conf' ODOO_SERVICE=odoo16"
+check "unit blokir, drop-in & penjaga dirender" bash -c "$RENDER bash -c \"source '${ROOT}/lib/common.sh'; load_config; install_egress_block_unit; install_egress_guard\" && test -f '$UD/odoo-egress-block.service' -a -f '$UD/odoo16.service.d/10-egress-block.conf' -a -f '$UD/odoo-egress-guard.service' -a -f '$UD/odoo-egress-guard.timer'"
+check "nama service Odoo terisi di unit blokir" grep -q '^Before=odoo16.service' "$UD/odoo-egress-block.service"
+check "drop-in: Odoo butuh unit blokir" grep -q '^Requires=odoo-egress-block.service' "$UD/odoo16.service.d/10-egress-block.conf"
+check "drop-in: cek tabel sebagai root sebelum start" grep -q '^ExecStartPre=+/bin/sh -c .*nft list table inet odoo_egress' "$UD/odoo16.service.d/10-egress-block.conf"
+check "tidak ada placeholder tersisa" bash -c "! grep -rq '@ODOO_SERVICE@' '$UD'"
+if command -v systemd-analyze >/dev/null 2>&1; then
+  printf '[Unit]\nDescription=uji\n[Service]\nExecStart=/bin/true\n' > "$UD/odoo16.service"
+  check "systemd-analyze: service Odoo + drop-in valid" systemd-analyze verify --man=no "$UD/odoo16.service"
+  check "systemd-analyze: penjaga (service + timer) valid" bash -c "systemd-analyze verify --man=no '$UD/odoo-egress-guard.service' && systemd-analyze verify --man=no '$UD/odoo-egress-guard.timer'"
+  if [[ -x /usr/sbin/nft ]]; then
+    check "systemd-analyze: unit blokir valid" systemd-analyze verify --man=no "$UD/odoo-egress-block.service"
+  fi
+  rm -f "$UD/odoo16.service"
+fi
+check "EGRESS_MODE=off melepas drop-in & penjaga" bash -c "$RENDER bash -c \"source '${ROOT}/lib/common.sh'; load_config; remove_egress_guard\" && test ! -e '$UD/odoo16.service.d' -a ! -e '$UD/odoo-egress-guard.timer' -a -f '$UD/odoo-egress-block.service'"
+harden_order_ok() {
+  local fw first
+  fw="$(grep -n 'generate-odoo-egress-nft.sh' "${ROOT}/commands/harden.sh" | head -1 | cut -d: -f1)"
+  first="$(grep -n 'disable-publisher-warranty.sh\|block-odoo-servers.sh\|fix-blank-web.sh' "${ROOT}/commands/harden.sh" | head -1 | cut -d: -f1)"
+  [[ -n "$fw" && -n "$first" ]] && (( fw < first ))
+}
+check "harden: firewall dimuat sebelum langkah yang menyalakan Odoo" harden_order_ok
 rm -rf "$MT"
 
 echo "=== Config example valid ==="
