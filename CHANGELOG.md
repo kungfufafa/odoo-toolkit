@@ -44,8 +44,11 @@
   (tidak ada di nft lama)
 
 ### Reliabilitas
-- `migrate` tetap berjalan walau koneksi terminal/SSH operator terputus: setelah password dan
-  konfirmasi, proses dilepas dari terminal dan menulis ke `/var/log/odoo-toolkit/migrate-DB-*.log`
+- `migrate` tetap berjalan walau sesi terminal/SSH operator tertutup: setelah password dan
+  konfirmasi, pekerjaan dijalankan di process group tersendiri (sudo mode pty mematikan process
+  group perintahnya saat terminal hilang — mengabaikan SIGHUP saja tidak cukup) dan menulis ke
+  `/var/log/odoo-toolkit/migrate-DB-*.log`
+- `restore` menghitung ruang yang bebas lagi saat database/filestore lama di server itu ditimpa
 - Aturan egress divalidasi di server tujuan sebelum pra-sinkron (sebelum ada downtime). Bila hardening
   gagal setelah restore, Odoo tujuan dihentikan dan pesannya menyebut bahwa data sudah ter-restore
 - `pg_restore` memakai `maintenance_work_mem` besar (seperempat RAM dibagi antar job) agar indeks cepat

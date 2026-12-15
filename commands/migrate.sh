@@ -221,7 +221,7 @@ detach_from_terminal() {
   chmod 600 "$file"
   chgrp adm "$file" 2>/dev/null && chmod 640 "$file"
   MIG_LOG="$file"
-  log "Proses dilepas dari terminal: tetap jalan walau koneksi ini terputus (Ctrl-C membatalkan)."
+  log "Proses dilepas dari terminal: tetap jalan walau koneksi/sesi ini tertutup (Ctrl-C membatalkan)."
   log "Log: ${MIG_LOG} — pantau ulang kapan saja: sudo tail -f ${MIG_LOG}"
   tail -n +1 -f --pid=$$ "$MIG_LOG" 2>/dev/null &
   TAIL_PID=$!
@@ -406,6 +406,7 @@ if [ -f "$TK/lib/common.sh" ]; then
   [ -n "$FS" ] && [ -d "$FS" ] && echo "FSOLD=$(du -sb "$FS" 2>/dev/null | cut -f1)"
 fi
 [ -f "$STAGE/bundle/database.dump" ] && echo "STALE=$(stat -c %s "$STAGE/bundle/database.dump" 2>/dev/null)"
+[ -d "$STAGE/bundle/filestore" ] && echo "STAGEFS=$(du -sb "$STAGE/bundle/filestore" 2>/dev/null | cut -f1)"
 true' 2>/dev/null || true)"
 rreuse() {
   local v
@@ -417,7 +418,9 @@ R_DB_EXISTS=0
 [[ -n "$R_DB_BYTES" ]] && R_DB_EXISTS=1
 R_FS_OLD="$(rreuse FSOLD)"
 R_STALE="$(rreuse STALE)"
-R_RECLAIM=$(( ${R_DB_BYTES:-0} + ${R_FS_OLD:-0} + ${R_STALE:-0} ))
+# Filestore kiriman yang tertinggal dari percobaan sebelumnya dipakai ulang oleh rsync
+R_STAGEFS="$(rreuse STAGEFS)"
+R_RECLAIM=$(( ${R_DB_BYTES:-0} + ${R_FS_OLD:-0} + ${R_STALE:-0} + ${R_STAGEFS:-0} ))
 if [[ "$R_DB_EXISTS" == "1" ]]; then
   warn "Database '${DB}' SUDAH ADA di ${R_HOST} ($(human_bytes "$R_DB_BYTES")) dan akan ditimpa"
 fi
@@ -438,7 +441,7 @@ if [[ "${R_FREE:-0}" =~ ^[0-9]+$ ]]; then
   fi
 fi
 if [[ "$SAME_DEV" == 0 && "${R_FREEHOME:-0}" =~ ^[0-9]+$ ]] && \
-   (( R_FREEHOME + ${R_STALE:-0} < EST_DUMP + INV_FS_BYTES + 1024 * 1024 * 1024 )); then
+   (( R_FREEHOME + ${R_STALE:-0} + ${R_STAGEFS:-0} < EST_DUMP + INV_FS_BYTES + 1024 * 1024 * 1024 )); then
   warn_box "Disk home user ${R_USER} di tujuan kemungkinan tidak cukup" \
     "File kiriman ditaruh di ${R_HOME}/odoo-toolkit-migrate: butuh ~$(human_bytes $(( EST_DUMP + INV_FS_BYTES ))), tersedia $(human_bytes "$R_FREEHOME")"
   [[ "$FORCE" == "1" ]] || die "Ruang disk home tujuan kurang"
@@ -513,6 +516,9 @@ fi
 if [[ "${OTK_DETACH:-auto}" == "1" ]] || [[ "${OTK_DETACH:-auto}" == "auto" && -t 1 ]]; then
   detach_from_terminal
 fi
+# Seluruh pekerjaan migrasi (langkah 2-7). Dijalankan langsung, atau — bila proses sudah dilepas
+# dari terminal — sebagai pekerja di process group tersendiri (lihat di bawah).
+run_migration() {
 T_START=$SECONDS
 
 # ---------------------------------------------------------------- 2. paket
@@ -666,4 +672,34 @@ if [[ -n "$OLD_REFS" ]]; then
 fi
 if [[ -z "$NEW_URL" ]]; then
   echo "  Langkah lanjut: arahkan DNS / reverse proxy ${OLD_URL:-} ke ${R_HOST}"
+fi
+
+}
+
+if [[ -n "$MIG_LOG" ]]; then
+  # Pekerja di process group TERSENDIRI. Mengabaikan SIGHUP saja tidak cukup: saat sesi
+  # terminal operator benar-benar tertutup, sudo (mode pty) mengirim SIGTERM/SIGKILL ke process
+  # group perintahnya. Induk di bawah ini boleh ikut mati; pekerja tetap jalan sampai selesai
+  # dan menulis ke log. Ctrl-C (SIGINT ke induk) tetap membatalkan pekerja.
+  VIEWER_PID="$TAIL_PID"
+  TAIL_PID=""
+  trap - EXIT
+  set -m
+  ( set +m; trap cleanup EXIT; trap 'exit 143' TERM; run_migration ) &
+  WORKER=$!
+  set +m
+  trap 'kill -TERM -- "-${WORKER}" 2>/dev/null || true' INT
+  WORKER_RC=0
+  wait "$WORKER" || WORKER_RC=$?
+  while kill -0 "$WORKER" 2>/dev/null; do
+    WORKER_RC=0
+    wait "$WORKER" || WORKER_RC=$?
+  done
+  sleep 1.5   # beri waktu penampil log mencetak baris terakhir
+  if [[ -n "$VIEWER_PID" ]]; then
+    kill "$VIEWER_PID" 2>/dev/null || true
+  fi
+  exit "$WORKER_RC"
+else
+  run_migration
 fi
