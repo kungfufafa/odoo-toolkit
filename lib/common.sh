@@ -471,12 +471,6 @@ dir_size_bytes() {
   du -sb "$1" 2>/dev/null | awk '{print $1}' || echo 0
 }
 
-odoo_major_version() {
-  local v
-  v="$(odoo_pkg_version)"
-  [[ "$v" =~ ^([0-9]+) ]] && echo "${BASH_REMATCH[1]}" || echo ""
-}
-
 check_odoo_version_compat() {
   local expected="$1"
   local actual
