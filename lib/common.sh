@@ -471,16 +471,6 @@ dir_size_bytes() {
   du -sb "$1" 2>/dev/null | awk '{print $1}' || echo 0
 }
 
-require_space() {
-  local path="$1" needed="$2"
-  local avail
-  avail="$(df -P "$path" 2>/dev/null | awk 'NR==2 {print $4}')" || return 0
-  [[ -n "$avail" && "$avail" =~ ^[0-9]+$ ]] || return 0
-  if (( avail * 1024 < needed )); then
-    die "Ruang disk tidak cukup di ${path}: butuh ~$((needed/1024/1024))MB, tersedia $((avail/1024))MB"
-  fi
-}
-
 odoo_major_version() {
   local v
   v="$(odoo_pkg_version)"
